@@ -2,6 +2,8 @@
 
 Create buttons for instructions you use often. A button can send its text to the open chat or insert a draft for review. Use **+** to add a button and the settings gear to edit, reorder, or remove entries. Hover over a button to read the full text. The optional **Goal** button uses OpenCode's built-in goal mode.
 
+![Quick Instructions toolbar with three example buttons above the OpenCode chat input](https://github.com/ChrizzElabs/opencode-shortcuts/releases/download/v1.0.0/quick-instructions-toolbar.png)
+
 ## Install on Windows
 
 Tested with OpenCode Desktop 2.5.0 on Windows x64. Extract the release ZIP and add the extracted folder to `plugins` in your global `opencode.json(c)`. Keep your existing entries. For example:
