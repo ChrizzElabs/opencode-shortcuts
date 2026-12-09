@@ -1,0 +1,23 @@
+{
+  "name": "opencode-shortcuts",
+  "version": "1.0.0",
+  "description": "Quick Instructions for OpenCode Desktop",
+  "type": "module",
+  "private": true,
+  "exports": {
+    "./gui-experimental": "./dist/gui-experimental.cjs"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "Install-Standalone.ps1",
+    "package-files.json",
+    "LICENSE",
+    "RELEASE-NOTES.md"
+  ],
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node --test test/*.test.cjs"
+  },
+  "license": "MIT"
+}

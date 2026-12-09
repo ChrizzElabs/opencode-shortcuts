@@ -1,0 +1,21 @@
+{
+  "schema": 1,
+  "plugin": "opencode-shortcuts",
+  "files": [
+    {
+      "path": "package.json",
+      "bytes": 486,
+      "sha256": "20bf34889008f4dfe36b36aa9c30f3ef35bd49e4a10b292ee08ebee11448e5f2"
+    },
+    {
+      "path": "dist/gui-experimental.cjs",
+      "bytes": 60376,
+      "sha256": "e5468eb083e12e9dd231a93ec1e24e18a5695c6ac1f383a56a73bf78b450bed5"
+    },
+    {
+      "path": "LICENSE",
+      "bytes": 1068,
+      "sha256": "4a02ed80b46f1cacc357be5c6247bf840a6dd7efd8d549535c3e2ecd89aa648f"
+    }
+  ]
+}
