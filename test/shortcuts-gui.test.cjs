@@ -194,7 +194,7 @@ test("Einstellungen rendert Liste und Editor; Bearbeiten, Sortieren, Löschen", 
   assert.equal(h.store.value.items[1].title, "Geändert");
   // Reopen after update, matching the host's reactive For remount.
   const updated = open(h, "settings");
-  const arrows = walk(updated).filter((x) => x.type === "Button" && x.props.children === "←");
+   const arrows = walk(updated).filter((x) => x.type === "IconButton" && x.props.label === "Nach links verschieben");
   assert.equal(arrows[0].props.disabled, true);
   arrows[1].props.onClick();
   assert.equal(h.store.value.items[0].id, "two");
@@ -254,5 +254,39 @@ test("Direkte Settings-Verwaltung bearbeitet, validiert und speichert ohne Popup
   assert.equal(field(tree, "Buttonname").value, "Direkt bearbeitet");
   assert.equal(h.dialogs.length, 0);
   assert.equal(h.confirmations.length, 0);
+});
+
+test("OpenCode locale switches settings, dialogs, ARIA and toolbar layout without rewriting legacy data", () => {
+  let locale = "de-DE";
+  const h = loadBundle({ locale: () => locale });
+  h.store.value.items.push({ id: "legacy", title: "Alt & älter", text: "Zeile 1\nZeile 2", mode: "insert" });
+  h.prefs.value.objective = "Vorhandener Zielauftrag";
+  const before = structuredClone([h.store.value, h.prefs.value]);
+  const cleanup = h.definition.setup(h.ctx);
+  const page = h.contributions.find((x) => x.kind === "settings").item;
+  const add = h.contributions.find((x) => x.kind === "pill" && x.item.id === "add").item;
+  const input = target();
+  assert.equal(page.title, "Schnellanweisungen");
+  assert.match(add.show(input).title, /^Schnellanweisungen: Hinzufügen/);
+  locale = "en-GB";
+  h.flushEffects();
+  add.show(input);
+  h.layout.flush();
+  assert.equal(page.title, "Quick Instructions");
+  assert.match(add.show(input).title, /^Quick Instructions: Add/);
+  assert.equal(h.layout.nodes.get("legacy").getAttribute("title"), "Zeile 1\nZeile 2");
+  const tree = open(h, "add");
+  assert.equal(tree.props.title, "New button");
+  button(tree, "Add").onClick();
+  assert.equal(field(tree, "Full instruction")["aria-invalid"], "true");
+  assert.ok(walk(tree).some((node) => node.props.role === "alert" && node.children() === "Enter a full instruction."));
+  assert.equal(field(tree, "On click").value, "send");
+  locale = "fr-FR";
+  assert.equal(page.title, "Quick Instructions");
+  locale = "de-AT";
+  assert.equal(page.title, "Schnellanweisungen");
+  assert.equal(tree.props.title, "Neuer Button");
+  assert.deepEqual([h.store.value, h.prefs.value], before);
+  cleanup();
 });
 

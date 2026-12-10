@@ -1,5 +1,6 @@
 "use strict";
-const { TOOL_WIDTHS, MAX_ROWS, rowsNeeded, visibleCount, sessionKey, controlTitle, shortcutTitle } = require("./layout-logic.cjs");
+const { TOOL_WIDTHS, MAX_ROWS, rowsNeeded, visibleCount, sessionKey,
+  shortcutTitle, pillSelector, titleKey } = require("./layout-logic.cjs");
 const { createNativeGoalFilter } = require("./native-goal-ui.cjs");
 
 // User-approved access: our own marked toolbar/buttons and their dimensions only.
@@ -9,14 +10,16 @@ function createLayouts({ getItems, onChange = () => {}, onMeasure = () => {}, on
   const queued = new Set();
   const states = new Map();
   let stopped = false;
-  const markerPrefix = "Schnellanweisungen: Einstellungen · ";
+  const pill = '[data-slot="session-plugin-pill"]';
+  const control = (row, kind, key) => Array.from(row.querySelectorAll(pill + pillSelector(kind)))
+    .find((node) => titleKey(node.getAttribute("aria-label")?.split("\n")[0], kind) === key);
   function state(key, reason, details = {}) {
     if (states.get(key) === reason) return;
     states.set(key, reason);
     onEvent("layout_state", { reason, ...details });
   }
   function markers() {
-    return doc ? Array.from(doc.querySelectorAll('[data-slot="session-plugin-pill"][aria-label^="Schnellanweisungen: Einstellungen · "]')) : [];
+    return doc ? Array.from(doc.querySelectorAll(pill + pillSelector("Einstellungen"))) : [];
   }
   function ensureKey(key) {
     if (stopped) return undefined;
@@ -24,26 +27,25 @@ function createLayouts({ getItems, onChange = () => {}, onMeasure = () => {}, on
     if (!key || !doc || !Observer) { state(key, "environment_unavailable"); return undefined; }
     const available = markers();
     const marker = available
-      .find((node) => node.getAttribute("aria-label") === controlTitle("Einstellungen", key));
+      .find((node) => titleKey(node.getAttribute("aria-label"), "Einstellungen") === key);
     const row = marker?.parentElement;
     if (!row || row.getAttribute("data-component") !== "session-plugin-pills") {
       state(key, "marker_missing", { markers: available.length }); return undefined;
     }
     if (live.get(key)?.row === row) return live.get(key);
     live.get(key)?.dispose();
-    const add = Array.from(row.querySelectorAll('[data-slot="session-plugin-pill"][aria-label^="Schnellanweisungen: Hinzufügen · "]'))
-      .find((node) => node.getAttribute("aria-label") === controlTitle("Hinzufügen", key));
+    const add = control(row, "Hinzufügen", key);
     if (!add) { state(key, "add_missing"); return undefined; }
     const originals = new Map();
     let disposed = false, lastReport = "", failed = false;
     const nativeGoal = createNativeGoalFilter({ row, Observer: Mutation, onChange: () => schedule(key) });
     function controls() {
-      const goal = Array.from(row.querySelectorAll('[data-slot="session-plugin-pill"][aria-label^="Schnellanweisungen: Ziel · "]'))
-        .find((node) => node.getAttribute("aria-label")?.startsWith(controlTitle("Ziel", key) + "\n"));
+      const goal = control(row, "Ziel", key);
       // Other than the explicitly replaced native Goal, collect geometry only.
       // Their status pills precede our controls in the same host flex row.
       const prefix = Array.from(row.children).filter((node) => node.getAttribute("data-slot") === "session-plugin-pill"
-        && !node.getAttribute("aria-label")?.startsWith("Schnellanweisungen:") && node.getBoundingClientRect().width > 0);
+        && !["Button", "Ziel", "Hinzufügen", "Einstellungen"].some((kind) =>
+          titleKey(node.getAttribute("aria-label"), kind) !== undefined) && node.getBoundingClientRect().width > 0);
       const prefixWidths = prefix.map((node) => node.getBoundingClientRect().width);
       // Ziel + Plus are one wrapping unit (8px separation before Ziel,
       // 6px gap + 30px Plus); gear can wrap independently on narrow screens.
@@ -55,7 +57,7 @@ function createLayouts({ getItems, onChange = () => {}, onMeasure = () => {}, on
       const width = row.clientWidth;
       if (!(width >= 30)) throw Error("Die Leistenbreite ist noch nicht verfügbar. Bitte den Chat anzeigen und erneut versuchen.");
       const probe = add.cloneNode(true);
-      probe.setAttribute("aria-label", "Schnellanweisungen: Messung");
+      probe.removeAttribute("aria-label");
       probe.setAttribute("aria-hidden", "true");
       probe.inert = true;
       probe.tabIndex = -1;
@@ -89,9 +91,11 @@ function createLayouts({ getItems, onChange = () => {}, onMeasure = () => {}, on
           nativeGoal.refresh();
           const { goal, prefix, prefixWidths, tools } = controls();
           const count = visibleCount(widths, width, tools, prefixWidths);
-          const buttons = Array.from(row.querySelectorAll('[data-slot="session-plugin-pill"][aria-label^="Schnellanweisungen: Button "]'));
+          const buttons = Array.from(row.querySelectorAll(pill + pillSelector("Button")));
+          const byTitle = new Map(buttons.map((node) => [node.getAttribute("aria-label"), node]));
+          const find = (item) => byTitle.get(shortcutTitle(item, key, "de")) ?? byTitle.get(shortcutTitle(item, key, "en"));
           items.forEach((item, index) => {
-            const node = buttons.find((node) => node.getAttribute("aria-label") === shortcutTitle(item, key));
+            const node = find(item);
             if (node) {
               setVisible(node, index < count);
               // Native mouse tooltip, plain text only. Aria-label and click
@@ -102,7 +106,7 @@ function createLayouts({ getItems, onChange = () => {}, onMeasure = () => {}, on
           const overflow = items.length - count;
           if (controller.overflow !== overflow) { controller.overflow = overflow; onChange(); }
           // Only user-approved geometry of our own marked toolbar/buttons.
-          const own = items.slice(0, count).map((item) => buttons.find((node) => node.getAttribute("aria-label") === shortcutTitle(item, key))).filter(Boolean);
+          const own = items.slice(0, count).map(find).filter(Boolean);
           const rects = [...prefix, ...own, ...(goal ? [goal] : []), add, marker].map((node) => node.getBoundingClientRect());
           const tops = [];
           for (const rect of rects) if (!tops.some((top) => Math.abs(top - rect.top) < 1)) tops.push(rect.top);
@@ -186,7 +190,7 @@ function createLayouts({ getItems, onChange = () => {}, onMeasure = () => {}, on
     const key = sessionKey(input);
     if (key) return ensureKey(key);
     const visible = markers().filter((node) => node.parentElement?.isConnected && node.parentElement.clientWidth >= 30);
-    if (visible.length === 1) return ensureKey(visible[0].getAttribute("aria-label").slice(markerPrefix.length));
+    if (visible.length === 1) return ensureKey(titleKey(visible[0].getAttribute("aria-label"), "Einstellungen"));
     return undefined;
   }
   return {

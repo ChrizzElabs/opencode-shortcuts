@@ -4,6 +4,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 const { toolbarFixture } = require("./toolbar-fixture.cjs");
+const { languageFor } = require("../language.cjs");
 
 function target(id = "session-a", serverID = "server-a") {
   const calls = [], draft = ["Mein Entwurf"], attachments = ["datei.pdf"];
@@ -20,9 +21,10 @@ function target(id = "session-a", serverID = "server-a") {
 
 // Contract harness: no Electron/GUI launch, network, config or model calls.
 function loadBundle({ main = false, width = 1000, dom = true, goalTarget, frames = false, timing,
-  randomUUID = () => "new-shortcut" } = {}) {
+   randomUUID = () => "new-shortcut", locale = () => "de-DE" } = {}) {
   let store, prefs;
-  const layout = toolbarFixture({ getItems: () => store?.value.items ?? [], getGoal: () => !!prefs?.value.enabled, width });
+   const layout = toolbarFixture({ getItems: () => store?.value.items ?? [], getGoal: () => !!prefs?.value.enabled,
+     getLanguage: () => languageFor(locale()), width });
   const registry = { pill: "pill", command: "command", settings: "settings", style: "style" };
   const effects = [];
   const externals = {
@@ -36,7 +38,15 @@ function loadBundle({ main = false, width = 1000, dom = true, goalTarget, frames
       createSignal: (value) => [() => value, (next) => { value = typeof next === "function" ? next(value) : next; }],
       For: (props) => props.each.map((item, index) => props.children(item, () => index)) },
     "solid-js/web": {
-      template: (html) => () => ({ type: html.match(/^<(\w+)/)[1], html, props: {} }),
+       template: (html) => () => {
+         const node = { type: html.match(/^<(\w+)/)[1], html, props: {} };
+         if (node.type === "select") {
+           node.firstChild = { type: "option", props: { value: "send" } };
+           node.lastChild = { type: "option", props: { value: "insert" } };
+           node.children = [node.firstChild, node.lastChild];
+         }
+         return node;
+       },
       insert: (node, children) => { node.children = children; },
       spread: (node, props) => Object.defineProperties(node.props, Object.getOwnPropertyDescriptors(props)),
     },
@@ -66,7 +76,7 @@ function loadBundle({ main = false, width = 1000, dom = true, goalTarget, frames
   const ui = Object.fromEntries(["Dialog", "Button", "IconButton", "TextInput", "Tooltip"].map((type) => [type, (props) => ({
     type, props, children: props.children, footer: props.footer,
   })]));
-  const ctx = { stores: { shortcuts: store, goalOptions: prefs }, sessions: { current: () => (goalTarget ?? target()).session }, screen: { current: () => target().screen },
+   const ctx = { locale: { locale }, stores: { shortcuts: store, goalOptions: prefs }, sessions: { current: () => (goalTarget ?? target()).session }, screen: { current: () => target().screen },
     add: (kind, item) => contributions.push({ kind, item }),
     toast: { show: (item) => toasts.push(item) },
     dialogs: { active: () => false, open: (render) => {
@@ -95,7 +105,7 @@ function button(tree, label) {
   return result.props;
 }
 function field(tree, label) {
-  const result = walk(tree).find((node) => node.props.label === label || node.html?.includes(`aria-label="${label}"`));
+   const result = walk(tree).find((node) => node.props.label === label || node.props["aria-label"] === label);
   assert.ok(result, `Missing rendered field: ${label}`);
   return result.props;
 }

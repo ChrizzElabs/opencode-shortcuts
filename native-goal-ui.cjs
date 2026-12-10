@@ -1,6 +1,7 @@
 "use strict";
 
-// Verified against installed 2.2.5 Goal i18n, renderer and icon sprite contract.
+// OpenCode 2.5 ships an English-only Goal catalog and registered status icons.
+// Keep the older 2.2.5 label and built-in icon pairs for compatible hosts.
 // Inspect only direct toolbar pills, never their objective/title or chat DOM.
 const NATIVE_GOAL_VIEWS = {
   Goal: "outline-steer",
@@ -8,16 +9,17 @@ const NATIVE_GOAL_VIEWS = {
   "Goal met": "circle-check",
 };
 const NATIVE_GOAL_MARKER = "data-oc-shortcuts-native-goal";
+const REGISTERED_GOAL_LABELS = new Set(["Following goal", "Goal paused", "Goal reached"]);
 
 function isNativeGoalPill(node) {
   if (node.getAttribute("data-slot") !== "session-plugin-pill"
     || node.getAttribute("aria-haspopup") !== "dialog") return false;
   const label = node.lastElementChild;
   if (label?.tagName !== "SPAN") return false;
-  const icon = NATIVE_GOAL_VIEWS[label.textContent];
-  if (!icon) return false;
   const href = node.querySelector('svg[data-slot="icon-svg"] > use')?.getAttribute("href");
-  return href === `#opencode-v2-icon-${icon}` || href === `#opencode-v2-icon-new-${icon}`;
+  if (REGISTERED_GOAL_LABELS.has(label.textContent) && /^#opencode-v2-icon-registered-\d+$/.test(href)) return true;
+  const icon = Object.hasOwn(NATIVE_GOAL_VIEWS, label.textContent) && NATIVE_GOAL_VIEWS[label.textContent];
+  return !!icon && (href === `#opencode-v2-icon-${icon}` || href === `#opencode-v2-icon-new-${icon}`);
 }
 
 function createNativeGoalFilter({ row, Observer, onChange = () => {} }) {

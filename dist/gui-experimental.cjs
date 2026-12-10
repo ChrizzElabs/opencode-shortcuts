@@ -7,18 +7,20 @@ const { Schema } = require("effect");
 const { createComponent: C, createSignal, createEffect, For } = require("solid-js");
 const { template, insert, spread } = require("solid-js/web");
 const { DEFAULTS, LIMITS, save, move, createRunner } = load("shortcut-logic.cjs");
-const { controlTitle, shortcutTitle, sessionKey } = load("layout-logic.cjs");
+const { controlTitle, shortcutTitle, sessionKey, pillSelector, bilingualSelector } = load("layout-logic.cjs");
 const { createLayouts } = load("layout-controller.cjs");
 const { DEFAULT_GOAL, validateGoalText, createGoals } = load("goal-controller.cjs");
+const { languageFor, translate, displayError } = load("language.cjs");
 
 // Supported Style contribution plus user-approved own-toolbar geometry only.
 // These data attributes were checked against the installed 2.2.5 renderer.
-const dock = '[data-component="session-composer-dock"] > div > div:has(> [data-component="session-composer-lane"] [aria-label^="Schnellanweisungen: Einstellungen · "])';
+const dock = `[data-component="session-composer-dock"] > div > div:has(> [data-component="session-composer-lane"] ${pillSelector("Einstellungen")})`;
 const lane = `${dock} > [data-component="session-composer-lane"]`;
 const pills = `${lane} > [data-component="session-plugin-pills"]`;
-const addButton = `${pills} > [aria-label^="Schnellanweisungen: Hinzufügen · "]`;
-const settingsButton = `${pills} > [aria-label^="Schnellanweisungen: Einstellungen · "]`;
-const goalButton = `${pills} > [aria-label^="Schnellanweisungen: Ziel · "]`;
+const addButton = `${pills} > ${pillSelector("Hinzufügen")}`;
+const settingsButton = `${pills} > ${pillSelector("Einstellungen")}`;
+const goalButton = `${pills} > ${pillSelector("Ziel")}`;
+const goalStatus = (text) => bilingualSelector("aria-label", "*=", (language) => translate(language, text));
 const styles = `
 ${dock} > * { order: 0; }
 ${dock} > :last-child { order: 2; }
@@ -42,10 +44,10 @@ ${settingsButton} > span:empty { display: none; }
 /* Reserve the following Plus while flex lays out Ziel; the Plus cancels that
    reservation. They wrap as a pair without moving host-owned DOM nodes. */
 ${goalButton} { position: relative; margin-left: 8px; margin-right: 36px; min-width: 46px; justify-content: center; }
-${goalButton} + [aria-label^="Schnellanweisungen: Hinzufügen · "] { margin-left: -36px; }
+${goalButton} + ${pillSelector("Hinzufügen")} { margin-left: -36px; }
 ${goalButton}::before { content: ""; position: absolute; left: -6px; top: 5px; height: 18px; border-left: 1px solid var(--v2-border-base, #8886); }
-${goalButton}[aria-label*="Status: aktiv"] { background: #15713e !important; color: #ffffff !important; border: 1px solid #42c47d; }
-${goalButton}[aria-label*="Umschalten läuft"] { opacity: .65; cursor: wait; }
+${goalButton}${bilingualSelector("aria-label", "*=", (language) => `Status: ${translate(language, "aktiv")}`)} { background: #15713e !important; color: #ffffff !important; border: 1px solid #42c47d; }
+${goalButton}${goalStatus("Umschalten läuft")} { opacity: .65; cursor: wait; }
 .oc-shortcuts-goal-options { padding-bottom: 12px; border-bottom: 1px solid var(--v2-border-base, #8884); }
 .oc-shortcuts .oc-shortcuts-check { display: flex; flex-direction: row; align-items: center; gap: 8px; }
 .oc-shortcuts-goal-options details > summary { cursor: pointer; font-size: 12px; }
@@ -74,12 +76,11 @@ ${goalButton}[aria-label*="Umschalten läuft"] { opacity: .65; cursor: wait; }
 const boxTemplate = template('<div></div>');
 const textTemplate = template('<p></p>');
 const labelTemplate = template('<label></label>');
-const areaTemplate = template('<textarea aria-label="Vollständige Anweisung" placeholder="Welche vollständige Anweisung soll der Button geben?"></textarea>');
-const selectTemplate = template('<select aria-label="Beim Anklicken"><option value="send">Direkt senden</option><option value="insert">Nur einfügen</option></select>');
-const checkTemplate = template('<input type="checkbox" aria-label="Ziel-Taste anzeigen">');
-const goalAreaTemplate = template('<textarea aria-label="Auftrag für Ziel" placeholder="Welches Projektziel soll verfolgt werden?"></textarea>');
+const areaTemplate = template('<textarea></textarea>');
+const selectTemplate = template('<select><option value="send"></option><option value="insert"></option></select>');
+const checkTemplate = template('<input type="checkbox">');
 const detailsTemplate = template('<details></details>');
-const summaryTemplate = template('<summary>Zielauftrag bearbeiten</summary>');
+const summaryTemplate = template('<summary></summary>');
 
 function Box(children, className = "oc-shortcuts", props = {}) {
   const node = boxTemplate();
@@ -100,6 +101,10 @@ function Label(title, field) {
 }
 
 function setup(ctx) {
+  const language = () => languageFor(ctx.locale?.locale?.()
+    || globalThis.document?.documentElement?.lang || globalThis.navigator?.language);
+  const t = (text) => translate(language(), text);
+  const label = (text) => () => t(text);
   let clickSequence = 0, logSequence = 0;
   const generation = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
   // Metadata only. No IDs/names, prompt text, directories, errors or responses.
@@ -137,35 +142,37 @@ function setup(ctx) {
     onMeasure: (report) => console.info("[plugin] opencode-shortcuts toolbar " + JSON.stringify(report)),
   });
   const goals = createGoals({ onChange: () => { setGoalRevision((n) => n + 1); layouts.refresh(); },
-    onError: (error) => ctx.toast.show({ variant: "error", title: "Ziel-Umschaltung nicht bestätigt",
-      description: `${error.message} Keine automatische Wiederholung. Bitte den angezeigten Zustand prüfen.` }),
+    onError: (error) => ctx.toast.show({ variant: "error", title: t("Ziel-Umschaltung nicht bestätigt"),
+       description: `${displayError(t, error.message, "Zielzustand nicht lesbar.")} ${t("Keine automatische Wiederholung. Bitte den angezeigten Zustand prüfen.")}` }),
   });
   const currentTarget = () => ({ session: ctx.sessions?.current(), screen: ctx.screen?.current() });
   let targetKey, targetEpoch = 0;
   createEffect(() => { store.value.items.map((item) => `${item.id}:${item.title}:${item.text}`).join("|"); layouts.refresh(); });
   createEffect(() => { if (!prefs.value.enabled) goals.reset(); layouts.refresh(); });
+  createEffect(() => { language(); layouts.refresh(); });
   const run = createRunner({
     onEvent: diagnostic,
     onBlocked(reason) {
       if (["cooldown", "confirmation_declined", "disposed"].includes(reason)) return;
       const inflight = reason === "inflight", resolved = reason === "resolved_during_confirmation";
-      ctx.toast.show({ title: inflight ? "Versand läuft noch" : resolved ? "Vorheriger Versand inzwischen bestätigt" : "Chatbindung nicht mehr gültig",
-        description: inflight ? "Kein weiterer Versand ausgelöst. Nach spätestens 10 Sekunden wird der offene Versuch abgebrochen und sein Status angezeigt."
-          : resolved ? "Keine zweite Nachricht gesendet." : "Keine Nachricht gesendet. Bitte die Taste im gewünschten Chat erneut anklicken." });
+       ctx.toast.show({ title: t(inflight ? "Versand läuft noch" : resolved ? "Vorheriger Versand inzwischen bestätigt" : "Chatbindung nicht mehr gültig"),
+         description: t(inflight ? "Kein weiterer Versand ausgelöst. Nach spätestens 10 Sekunden wird der offene Versuch abgebrochen und sein Status angezeigt."
+           : resolved ? "Keine zweite Nachricht gesendet." : "Keine Nachricht gesendet. Bitte die Taste im gewünschten Chat erneut anklicken.") });
     },
-    onSlow() { ctx.toast.show({ title: "Versand wartet auf OpenCode",
-      description: "Seit 5 Sekunden keine Annahmebestätigung. Abbruch nach insgesamt 10 Sekunden; kein automatischer Neuversand." }); },
-    confirmUncertain: () => ctx.dialogs.confirm({ title: "Vorheriger Versand unbestätigt",
-      description: "Der vorherige Versuch wurde beendet, könnte im ursprünglichen Chat aber bereits angekommen sein. Prüfe dort den Verlauf. Möchtest du trotzdem eine neue Anweisung senden? Eine doppelte Übermittlung ist möglich.",
-      confirm: "Trotzdem senden", cancel: "Nicht senden" }),
+     onSlow() { ctx.toast.show({ title: t("Versand wartet auf OpenCode"),
+       description: t("Seit 5 Sekunden keine Annahmebestätigung. Abbruch nach insgesamt 10 Sekunden; kein automatischer Neuversand.") }); },
+     confirmUncertain: () => ctx.dialogs.confirm({ title: t("Vorheriger Versand unbestätigt"),
+       description: t("Der vorherige Versuch wurde beendet, könnte im ursprünglichen Chat aber bereits angekommen sein. Prüfe dort den Verlauf. Möchtest du trotzdem eine neue Anweisung senden? Eine doppelte Übermittlung ist möglich."),
+       confirm: t("Trotzdem senden"), cancel: t("Nicht senden") }),
     onError(error, sending, details) {
-      const cancelled = details.reason === "deadline" ? "Nach 10 Sekunden abgebrochen. "
-        : details.reason === "navigation" ? "Wegen Chatwechsel abgebrochen. " : "Versuch beendet. ";
-      ctx.toast.show({ variant: "error", title: sending ? "Versand nicht bestätigt" : details.uncertain ? "Einfügen nicht bestätigt" : "Einfügen nicht möglich",
-        description: sending ? details.uncertain
-          ? cancelled + "Keine automatische Wiederholung. Annahme im ursprünglichen Chat unklar; prüfe dort den Verlauf vor einem neuen Versand."
-          : "Keine Nachricht gesendet. Bitte Chat und Serververbindung prüfen und erneut anklicken."
-          : details.uncertain ? cancelled + "Einfügen im ursprünglichen Chat unbestätigt. Dort vor erneutem Klick prüfen; kein automatischer Neuversuch." : error.message });
+       const cancelled = t(details.reason === "deadline" ? "Nach 10 Sekunden abgebrochen."
+         : details.reason === "navigation" ? "Wegen Chatwechsel abgebrochen." : "Versuch beendet.") + " ";
+       ctx.toast.show({ variant: "error", title: t(sending ? "Versand nicht bestätigt" : details.uncertain ? "Einfügen nicht bestätigt" : "Einfügen nicht möglich"),
+         description: sending ? details.uncertain
+           ? cancelled + t("Keine automatische Wiederholung. Annahme im ursprünglichen Chat unklar; prüfe dort den Verlauf vor einem neuen Versand.")
+           : t("Keine Nachricht gesendet. Bitte Chat und Serververbindung prüfen und erneut anklicken.")
+           : details.uncertain ? cancelled + t("Einfügen im ursprünglichen Chat unbestätigt. Dort vor erneutem Klick prüfen; kein automatischer Neuversuch.")
+             : displayError(t, error.message, "Bitte im gewünschten Chat erneut versuchen.") });
     },
   });
   createEffect(() => {
@@ -185,25 +192,28 @@ function setup(ctx) {
   function GoalOptions() {
     const [draft, setDraft] = createSignal(prefs.value.objective);
     const [error, setError] = createSignal("");
-    const check = checkTemplate(), area = goalAreaTemplate(), details = detailsTemplate();
-    spread(check, { get checked() { return prefs.value.enabled; }, onChange: (event) => {
+     const check = checkTemplate(), area = areaTemplate(), details = detailsTemplate(), summary = summaryTemplate();
+     spread(check, { get "aria-label"() { return t("Ziel-Taste anzeigen"); }, get checked() { return prefs.value.enabled; }, onChange: (event) => {
       prefs.update((value) => { value.enabled = event.currentTarget.checked; }); layouts.refresh();
     } });
-    spread(area, { maxLength: 4000, get value() { return draft(); },
+     spread(area, { maxLength: 4000, get value() { return draft(); },
+       get "aria-label"() { return t("Auftrag für Ziel"); },
+       get placeholder() { return t("Welches Projektziel soll verfolgt werden?"); },
       get "aria-invalid"() { return String(!!error()); },
       onInput: (event) => { setDraft(event.currentTarget.value); setError(""); } });
-    insert(details, [summaryTemplate(), Box([Label("Auftrag für einen neuen Zielstart", area),
-      Text("Gilt für neue Ziele. Ein pausiertes Ziel wird mit seinem vorhandenen Auftrag fortgesetzt. Goal kann zusätzlichen Modellverbrauch auslösen."),
-      Text(error, "", { role: "alert" }),
-      C(ui.Button, { children: "Zielauftrag speichern", onClick: () => {
+     insert(summary, label("Zielauftrag bearbeiten"));
+     insert(details, [summary, Box([Label(label("Auftrag für einen neuen Zielstart"), area),
+       Text(label("Gilt für neue Ziele. Ein pausiertes Ziel wird mit seinem vorhandenen Auftrag fortgesetzt. Goal kann zusätzlichen Modellverbrauch auslösen.")),
+       Text(() => t(error()), "", { role: "alert" }),
+       C(ui.Button, { get children() { return t("Zielauftrag speichern"); }, onClick: () => {
         try { const text = validateGoalText(draft()); prefs.update((value) => { value.objective = text; });
-          setError(""); ctx.toast.show({ title: "Zielauftrag gespeichert" });
+           setError(""); ctx.toast.show({ title: t("Zielauftrag gespeichert") });
         } catch (reason) { setError(reason.message); }
       } }),
     ])]);
-    const checkLabel = labelTemplate(); spread(checkLabel, { class: "oc-shortcuts-check" }); insert(checkLabel, [check, "Ziel-Taste anzeigen"]);
+     const checkLabel = labelTemplate(); spread(checkLabel, { class: "oc-shortcuts-check" }); insert(checkLabel, [check, label("Ziel-Taste anzeigen")]);
     return Box([checkLabel,
-      Text("Blendet die feste Taste ein oder aus. Laufende Ziele werden dadurch nicht pausiert. Ausschalten über die Ziel-Taste pausiert weitere automatische Schritte; laufende Arbeit wird nicht abgebrochen."),
+       Text(label("Blendet die feste Taste ein oder aus. Laufende Ziele werden dadurch nicht pausiert. Ausschalten über die Ziel-Taste pausiert weitere automatische Schritte; laufende Arbeit wird nicht abgebrochen.")),
       details,
     ], "oc-shortcuts oc-shortcuts-goal-options");
   }
@@ -237,7 +247,7 @@ function setup(ctx) {
         layouts.refresh();
         if (props.view === "add") props.close();
         else select(next.find((item) => item.id === id));
-        ctx.toast.show({ title: before ? "Shortcut gespeichert" : "Shortcut hinzugefügt" });
+         ctx.toast.show({ title: t(before ? "Shortcut gespeichert" : "Shortcut hinzugefügt") });
       } catch (reason) { setError(reason.message); setFields(reason.fields ?? {}); }
     }
     function remove(item) {
@@ -260,42 +270,52 @@ function setup(ctx) {
         clearError();
       } catch (reason) { setError(reason.message); }
     }
-    function Status() { return Text(error, "", { role: "alert", "aria-live": "polite" }); }
+     function Status() {
+       return Text(() => Object.keys(fields()).length ? Object.values(fields()).map(t).join(" ") : t(error()),
+         "", { role: "alert", "aria-live": "polite" });
+     }
     function Editor() {
       const area = areaTemplate(), action = selectTemplate();
-      spread(area, { maxLength: LIMITS.text, get value() { return text(); },
+       spread(area, { maxLength: LIMITS.text, get value() { return text(); },
+         get "aria-label"() { return t("Vollständige Anweisung"); },
+         get placeholder() { return t("Welche vollständige Anweisung soll der Button geben?"); },
         get "aria-invalid"() { return String(!!fields().text); },
         onInput: (event) => { setText(event.currentTarget.value); clearError(); } });
-      spread(action, { get value() { return mode(); }, onChange: (event) => setMode(event.currentTarget.value) });
+       insert(action.firstChild, label("Direkt senden"));
+       insert(action.lastChild, label("Nur einfügen"));
+       spread(action, { get "aria-label"() { return t("Beim Anklicken"); },
+         get value() { return mode(); }, onChange: (event) => setMode(event.currentTarget.value) });
       return Box([
-        props.view === "add" ? null : Text(() => editing() ? "Bearbeiten" : "Neu", "oc-shortcuts-heading"),
-        Label("Name", C(ui.TextInput, { label: "Buttonname", get value() { return title(); },
-          get invalid() { return !!fields().title; },
-          onInput: (value) => { setTitle(value); clearError(); }, placeholder: "Leer = Kurzfassung der Beschreibung" })),
-        Text(() => fields().title ?? "", "", { role: "alert" }),
-        Label("Anweisung", area), Text(() => fields().text ?? "", "", { role: "alert" }), Label("Aktion", action),
+         props.view === "add" ? null : Text(() => t(editing() ? "Bearbeiten" : "Neu"), "oc-shortcuts-heading"),
+         Label("Name", C(ui.TextInput, { get label() { return t("Buttonname"); }, get value() { return title(); },
+           get invalid() { return !!fields().title; },
+           onInput: (value) => { setTitle(value); clearError(); },
+           get placeholder() { return t("Leer = Kurzfassung der Beschreibung"); } })),
+         Text(() => t(fields().title ?? ""), "", { role: "alert" }),
+         Label(label("Anweisung"), area), Text(() => t(fields().text ?? ""), "", { role: "alert" }), Label(label("Aktion"), action),
       ], "oc-shortcuts oc-shortcuts-editor");
     }
     function List() {
       return Box([
         Box([Text("Buttons", "oc-shortcuts-heading"),
-          C(ui.Button, { children: "+ Neu", onClick: () => select(null) })], "oc-shortcuts-row"),
-        Text(() => overflow() ? `${overflow()} weitere Buttons passen bei dieser Fensterbreite nicht in zwei Zeilen. Sie bleiben hier bearbeitbar.` : ""),
-        () => store.value.items.length ? null : Text("Noch keine Buttons."),
+           C(ui.Button, { get children() { return t("+ Neu"); }, onClick: () => select(null) })], "oc-shortcuts-row"),
+         Text(() => overflow() ? `${overflow()} ${t("weitere Buttons passen bei dieser Fensterbreite nicht in zwei Zeilen. Sie bleiben hier bearbeitbar.")}` : ""),
+         () => store.value.items.length ? null : Text(label("Noch keine Buttons.")),
         C(For, { get each() { return store.value.items; }, children: (item, index) => {
           const card = Box([
             C(ui.Button, { get children() { return item.title; }, onClick: () => select(item) }),
             Text(() => item.text, "oc-shortcuts-preview"),
             Box([
-              C(ui.Tooltip, { value: "Nach links verschieben", get children() { return C(ui.Button, {
-                children: "←", get disabled() { return index() === 0; },
-                onClick: () => reorder(item, -1),
-              }); } }),
-              C(ui.Tooltip, { value: "Nach rechts verschieben", get children() { return C(ui.Button, {
-                children: "→", get disabled() { return index() === store.value.items.length - 1; },
-                onClick: () => reorder(item, 1),
-              }); } }),
-              C(ui.IconButton, { icon: "trash", label: "Löschen", variant: "ghost-muted", onClick: () => remove(item) }),
+               C(ui.IconButton, { icon: "arrow-left", variant: "ghost-muted",
+                 get label() { return t("Nach links verschieben"); },
+                 get disabled() { return index() === 0; }, onClick: () => reorder(item, -1),
+               }),
+               C(ui.IconButton, { icon: "arrow-right", variant: "ghost-muted",
+                 get label() { return t("Nach rechts verschieben"); },
+                 get disabled() { return index() === store.value.items.length - 1; },
+                 onClick: () => reorder(item, 1),
+               }),
+               C(ui.IconButton, { icon: "trash", get label() { return t("Löschen"); }, variant: "ghost-muted", onClick: () => remove(item) }),
             ], "oc-shortcuts-row"),
           ], "oc-shortcuts-card");
           spread(card, { get "data-selected"() { return String(editing()?.id === item.id); } });
@@ -304,20 +324,20 @@ function setup(ctx) {
       ], "oc-shortcuts-list");
     }
     if (props.inline) return Box([
-      Text("Schnellanweisungen", "oc-shortcuts-heading"),
+       Text(label("Schnellanweisungen"), "oc-shortcuts-heading"),
       C(GoalOptions, {}),
       Box([C(List, {}), C(Editor, {})], "oc-shortcuts oc-shortcuts-grid"),
       C(Status, {}),
       Box([C(ui.Button, { variant: "contrast",
-        get children() { return editing() ? "Speichern" : "Hinzufügen"; }, onClick: commit,
+         get children() { return t(editing() ? "Speichern" : "Hinzufügen"); }, onClick: commit,
       })], "oc-shortcuts-row"),
     ]);
     return C(ui.Dialog, {
-      title: props.view === "add" ? "Neuer Button" : "Schnellanweisungen",
+       get title() { return t(props.view === "add" ? "Neuer Button" : "Schnellanweisungen"); },
       size: props.view === "add" ? "large" : "x-large",
       get footer() { return Box([C(Status, {}), Box([
-        C(ui.Button, { children: props.view === "add" ? "Abbrechen" : "Schließen", onClick: props.close }),
-        C(ui.Button, { variant: "contrast", get children() { return editing() ? "Speichern" : "Hinzufügen"; }, onClick: commit }),
+         C(ui.Button, { get children() { return t(props.view === "add" ? "Abbrechen" : "Schließen"); }, onClick: props.close }),
+         C(ui.Button, { variant: "contrast", get children() { return t(editing() ? "Speichern" : "Hinzufügen"); }, onClick: commit }),
       ], "oc-shortcuts-row")]); },
       get children() { return props.view === "add" ? C(Editor, {})
         : Box([C(GoalOptions, {}), Box([C(List, {}), C(Editor, {})], "oc-shortcuts oc-shortcuts-grid")]); },
@@ -338,7 +358,7 @@ function setup(ctx) {
           if (!current) return undefined;
           const shownKey = sessionKey(input), shownEpoch = navigationRevision();
           layouts.wake(input);
-          return { label: current.title, title: shortcutTitle(current, sessionKey(input)), run() {
+           return { label: current.title, title: shortcutTitle(current, sessionKey(input), language()), run() {
             const attempt = click("shortcut", input);
             if (dialogBlocked(attempt)) return;
             // Resolve by stable ID at click time; a rendered view can outlive an edit.
@@ -367,8 +387,8 @@ function setup(ctx) {
     goalRevision();
     const state = goals.view(input);
     layouts.wake(input);
-    return { label: "Ziel", tone: state.active ? "success" : undefined,
-      title: `${controlTitle("Ziel", sessionKey(input))}\nStatus: ${state.state}${state.busy ? "\nUmschalten läuft" : ""}\n${state.detail}`,
+     return { label: t("Ziel"), tone: state.active ? "success" : undefined,
+       title: `${controlTitle("Ziel", sessionKey(input), language())}\nStatus: ${t(state.state)}${state.busy ? `\n${t("Umschalten läuft")}` : ""}\n${displayError(t, state.detail, "Zielzustand nicht lesbar.")}`,
       run() {
         const attempt = click("goal", input);
         if (dialogBlocked(attempt)) return;
@@ -380,14 +400,15 @@ function setup(ctx) {
     };
   } });
   ctx.add(ComposerPill, { id: "add", order: 100000,
-    show: (input) => { layouts.wake(input); return { label: "+", title: controlTitle("Hinzufügen", sessionKey(input)), run: () => openManager("add", { session: input.session, screen: input.screen }) }; } });
+     show: (input) => { layouts.wake(input); return { label: "+", title: controlTitle("Hinzufügen", sessionKey(input), language()), run: () => openManager("add", { session: input.session, screen: input.screen }) }; } });
   ctx.add(ComposerPill, { id: "settings", order: 100001,
-    show: (input) => { layouts.wake(input); return { label: "", icon: "settings-gear", title: controlTitle("Einstellungen", sessionKey(input)), run: () => openManager("manage", { session: input.session, screen: input.screen }) }; } });
-  ctx.add(Command, { id: "manage", title: "Schnellanweisungen verwalten", group: "Schnellanweisungen", run: () => openManager() });
+     show: (input) => { layouts.wake(input); return { label: "", icon: "settings-gear", title: controlTitle("Einstellungen", sessionKey(input), language()), run: () => openManager("manage", { session: input.session, screen: input.screen }) }; } });
+   ctx.add(Command, { id: "manage", get title() { return t("Schnellanweisungen verwalten"); },
+     get group() { return t("Schnellanweisungen"); }, run: () => openManager() });
   // 2.2.5 does not expose the SettingsLayout/Section/Row shown in newer docs.
-  ctx.add(SettingsPage, { id: "quick-instructions", title: "Schnellanweisungen", icon: "prompt",
+   ctx.add(SettingsPage, { id: "quick-instructions", get title() { return t("Schnellanweisungen"); }, icon: "prompt",
     render: () => C(Manager, { view: "manage", inline: true }) });
-  console.info("[plugin] opencode-shortcuts 1.0.0 ready");
+   console.info("[plugin] opencode-shortcuts 1.1.0 ready");
   diagnostic("setup");
   return () => { diagnostic("cleanup"); run.dispose(); goals.dispose(); layouts.dispose(); };
 }
@@ -400,6 +421,128 @@ module.exports.default = Plugin.define({
   },
   setup,
 });
+
+},
+"language.cjs":(module,exports,load)=>{
+"use strict";
+
+const english = Object.freeze({
+  "Schnellanweisungen": "Quick Instructions",
+  "Schnellanweisungen verwalten": "Manage Quick Instructions",
+  "Einstellungen": "Settings",
+  "Hinzufügen": "Add",
+  "Ziel": "Goal",
+  "Umschalten läuft": "Changing goal status",
+  "aktiv": "active",
+  "pausiert": "paused",
+  "erreicht": "complete",
+  "aus": "off",
+  "nicht verfügbar": "unavailable",
+  "unbekannt": "unknown",
+  "wird geladen": "loading",
+  "Ziel-Umschaltung nicht bestätigt": "Goal change not confirmed",
+  "Keine automatische Wiederholung. Bitte den angezeigten Zustand prüfen.": "No automatic retry. Check the displayed status.",
+  "Versand läuft noch": "Send still in progress",
+  "Vorheriger Versand inzwischen bestätigt": "Previous send has now been confirmed",
+  "Chatbindung nicht mehr gültig": "Chat is no longer available for this action",
+  "Kein weiterer Versand ausgelöst. Nach spätestens 10 Sekunden wird der offene Versuch abgebrochen und sein Status angezeigt.": "No additional message was sent. The pending attempt will be stopped after 10 seconds at most and its status will be shown.",
+  "Keine zweite Nachricht gesendet.": "No second message was sent.",
+  "Keine Nachricht gesendet. Bitte die Taste im gewünschten Chat erneut anklicken.": "No message was sent. Click the button again in the intended chat.",
+  "Versand wartet auf OpenCode": "Waiting for OpenCode to confirm the send",
+  "Seit 5 Sekunden keine Annahmebestätigung. Abbruch nach insgesamt 10 Sekunden; kein automatischer Neuversand.": "No confirmation for 5 seconds. The attempt stops after 10 seconds in total and will not be retried automatically.",
+  "Vorheriger Versand unbestätigt": "Previous send not confirmed",
+  "Der vorherige Versuch wurde beendet, könnte im ursprünglichen Chat aber bereits angekommen sein. Prüfe dort den Verlauf. Möchtest du trotzdem eine neue Anweisung senden? Eine doppelte Übermittlung ist möglich.": "The previous attempt ended, but the message may already be in the original chat. Check its history. Send a new instruction anyway? This could send a duplicate.",
+  "Trotzdem senden": "Send anyway",
+  "Nicht senden": "Do not send",
+  "Nach 10 Sekunden abgebrochen.": "Stopped after 10 seconds.",
+  "Wegen Chatwechsel abgebrochen.": "Stopped because the chat changed.",
+  "Versuch beendet.": "Attempt ended.",
+  "Versand nicht bestätigt": "Send not confirmed",
+  "Einfügen nicht bestätigt": "Insertion not confirmed",
+  "Einfügen nicht möglich": "Could not insert",
+  "Keine automatische Wiederholung. Annahme im ursprünglichen Chat unklar; prüfe dort den Verlauf vor einem neuen Versand.": "No automatic retry. The original chat may have received the message. Check its history before sending again.",
+  "Keine Nachricht gesendet. Bitte Chat und Serververbindung prüfen und erneut anklicken.": "No message was sent. Check the chat and server connection before clicking again.",
+  "Einfügen im ursprünglichen Chat unbestätigt. Dort vor erneutem Klick prüfen; kein automatischer Neuversuch.": "Insertion in the original chat was not confirmed. Check it before trying again. There is no automatic retry.",
+  "Bitte im gewünschten Chat erneut versuchen.": "Try again in the intended chat.",
+  "Vollständige Anweisung": "Full instruction",
+  "Welche vollständige Anweisung soll der Button geben?": "Enter the full instruction for this button.",
+  "Beim Anklicken": "On click",
+  "Direkt senden": "Send immediately",
+  "Nur einfügen": "Insert only",
+  "Ziel-Taste anzeigen": "Show Goal button",
+  "Auftrag für Ziel": "Goal instruction",
+  "Welches Projektziel soll verfolgt werden?": "What goal should OpenCode work toward?",
+  "Zielauftrag bearbeiten": "Edit goal instruction",
+  "Auftrag für einen neuen Zielstart": "Instruction for a new goal",
+  "Gilt für neue Ziele. Ein pausiertes Ziel wird mit seinem vorhandenen Auftrag fortgesetzt. Goal kann zusätzlichen Modellverbrauch auslösen.": "Applies to new goals. Resuming a paused goal keeps its existing instruction. Goal mode may increase model usage.",
+  "Zielauftrag speichern": "Save goal instruction",
+  "Zielauftrag gespeichert": "Goal instruction saved",
+  "Blendet die feste Taste ein oder aus. Laufende Ziele werden dadurch nicht pausiert. Ausschalten über die Ziel-Taste pausiert weitere automatische Schritte; laufende Arbeit wird nicht abgebrochen.": "Shows or hides the Goal button without pausing active goals. Turning a goal off with the Goal button pauses future automatic steps; work already running continues.",
+  "Shortcut gespeichert": "Shortcut saved",
+  "Shortcut hinzugefügt": "Shortcut added",
+  "Der Shortcut wurde inzwischen geändert. Bitte erneut prüfen.": "This shortcut has changed. Check it again before continuing.",
+  "Bearbeiten": "Edit",
+  "Neu": "New",
+  "Buttonname": "Button name",
+  "Leer = Kurzfassung der Beschreibung": "Leave blank to use a short version of the instruction",
+  "Anweisung": "Instruction",
+  "Aktion": "Action",
+  "+ Neu": "+ New",
+  "weitere Buttons passen bei dieser Fensterbreite nicht in zwei Zeilen. Sie bleiben hier bearbeitbar.": "more buttons do not fit in two rows at this window width. You can still edit them here.",
+  "Noch keine Buttons.": "No buttons yet.",
+  "Nach links verschieben": "Move left",
+  "Nach rechts verschieben": "Move right",
+  "Löschen": "Delete",
+  "Speichern": "Save",
+  "Neuer Button": "New button",
+  "Abbrechen": "Cancel",
+  "Schließen": "Close",
+  "Bitte eine Beschreibung eingeben.": "Enter a full instruction.",
+  "Die Beschreibung darf höchstens 20.000 Zeichen enthalten.": "The instruction must be at most 20,000 characters.",
+  "Der Name darf höchstens 40 Zeichen enthalten.": "The name must be at most 40 characters.",
+  "Bitte die markierten Felder prüfen.": "Check the highlighted fields.",
+  "Unbekannte Shortcut-Aktion.": "Unknown shortcut action.",
+  "Dieser Shortcut wurde inzwischen geändert. Bitte erneut öffnen.": "This shortcut has changed. Open it again.",
+  "Diese Shortcut-Kennung ist schon vergeben.": "This shortcut ID is already in use.",
+  "Dieser Chat wird noch angelegt. Bitte kurz warten.": "This chat is still being created. Wait a moment.",
+  "Der geladene OpenCode-Host bietet kein sicher gebundenes Einfügen. Kein Text eingefügt.": "This version of OpenCode does not support session-bound insertion. No text was inserted.",
+  "Einfügen vor Übergabe abgebrochen.": "Insertion stopped before handoff.",
+  "Einfügen abgebrochen; Ergebnis im ursprünglichen Chat unbestätigt.": "Insertion stopped; the result in the original chat was not confirmed.",
+  "OpenCode hat das Einfügen nicht angewendet. Bitte im gewünschten Chat erneut anklicken.": "OpenCode did not insert the text. Click again in the intended chat.",
+  "Die Shortcut-Leiste ist nicht mehr verfügbar. Bitte erneut öffnen.": "The shortcut toolbar is no longer available. Open it again.",
+  "Die Leistenbreite ist noch nicht verfügbar. Bitte den Chat anzeigen und erneut versuchen.": "The toolbar width is not available yet. Open the chat and try again.",
+  "Die Buttonbreite konnte nicht ermittelt werden.": "Could not measure the button width.",
+  "Die Buttonbreite ist noch nicht verfügbar.": "The button width is not available yet.",
+  "Kein Platz in zwei Zeilen. Bitte einen Namen kürzen oder einen Shortcut löschen.": "There is no room in two rows. Shorten a name or delete a shortcut.",
+  "Die Zweizeilengrenze kann hier noch nicht gemessen werden. Bitte einen Chat anzeigen und Plus oder Zahnrad an seiner Leiste verwenden.": "The two-row limit cannot be measured here yet. Open a chat and use its toolbar’s plus or settings button.",
+  "Der Server hat einen unbekannten Zielzustand geliefert.": "The server returned an unknown goal status.",
+  "Bitte einen Zielauftrag eingeben.": "Enter a goal instruction.",
+  "Der Zielauftrag darf höchstens 4.000 Zeichen enthalten.": "The goal instruction must be at most 4,000 characters.",
+  "Bitte einen Zielauftrag statt eines Steuerbefehls eingeben.": "Enter a goal instruction instead of a control command.",
+  "Die Zielverbindung wurde inzwischen geändert. Bitte erneut prüfen.": "The goal connection has changed. Check it again.",
+  "Der aktuelle Zielzustand ist nicht sicher lesbar.": "The current goal status could not be verified.",
+  "Keine verbundene, kompatible Zielsitzung.": "No connected, compatible goal session.",
+  "Klick: automatische Ziel-Fortsetzung pausieren. Laufende Arbeit wird nicht abgebrochen.": "Click to pause automatic goal continuation. Work already running will continue.",
+  "Klick: das vorhandene Ziel ausdrücklich fortsetzen.": "Click to resume the existing goal.",
+  "Klick: den hinterlegten Projektzielauftrag nativ starten. Kann weiteren Modellverbrauch auslösen.": "Click to start the saved goal using OpenCode’s Goal mode. This may increase model usage.",
+  "Der native Zielmodus ist für diesen Chat nicht verfügbar.": "Native Goal mode is unavailable in this chat.",
+  "Der Zielzustand hat sich inzwischen geändert. Bitte die aktuelle Anzeige prüfen.": "The goal status has changed. Check the current display.",
+  "Zielzustand nicht lesbar.": "Could not read the goal status.",
+});
+
+function languageFor(tag) {
+  return /^de(?:[-_]|$)/i.test(tag ?? "") ? "de" : "en";
+}
+
+function translate(language, text) {
+  return language === "en" && Object.hasOwn(english, text) ? english[text] : text;
+}
+
+function displayError(t, message, fallback) {
+  return Object.hasOwn(english, message) ? t(message) : t(fallback);
+}
+
+module.exports = { languageFor, translate, displayError };
 
 },
 "shortcut-logic.cjs":(module,exports,load)=>{
@@ -614,6 +757,7 @@ module.exports = { LIMITS, DEFAULTS, summaryTitle, validate, save, move, createR
 },
 "layout-logic.cjs":(module,exports,load)=>{
 "use strict";
+const { translate } = load("language.cjs");
 const GAP = 6, HEIGHT = 30, MAX_ROWS = 2, TOOL_WIDTHS = [30, 30];
 
 function rowsNeeded(widths, width) {
@@ -638,14 +782,35 @@ function sessionKey(input) {
   const s = input?.session;
   return s?.id && s.server?.id ? `${s.server.id}:${s.id}` : undefined;
 }
-function controlTitle(kind, key) { return `Schnellanweisungen: ${kind} · ${key}`; }
-function shortcutTitle(item, key) { return `Schnellanweisungen: Button ${encodeURIComponent(item.id)} · ${key}\n${item.title}: ${item.text}`; }
-module.exports = { GAP, HEIGHT, MAX_ROWS, TOOL_WIDTHS, rowsNeeded, visibleCount, sessionKey, controlTitle, shortcutTitle };
+function controlPrefix(kind, language) {
+  const head = `${translate(language, "Schnellanweisungen")}: ${translate(language, kind)}`;
+  return head + (kind === "Button" ? " " : " · ");
+}
+function controlTitle(kind, key, language = "de") { return controlPrefix(kind, language) + key; }
+function shortcutTitle(item, key, language = "de") {
+  return `${controlPrefix("Button", language)}${encodeURIComponent(item.id)} · ${key}\n${item.title}: ${item.text}`;
+}
+function bilingualSelector(attribute, operator, value) {
+  const selectors = ["de", "en"].map((language) => `[${attribute}${operator}${JSON.stringify(value(language))}]`);
+  return `:is(${selectors.join(",")})`;
+}
+function pillSelector(kind) {
+  return bilingualSelector("aria-label", "^=", (language) => controlPrefix(kind, language));
+}
+function titleKey(title, kind) {
+  for (const language of ["de", "en"]) {
+    const prefix = controlPrefix(kind, language);
+    if (title?.startsWith(prefix)) return title.slice(prefix.length);
+  }
+}
+module.exports = { GAP, HEIGHT, MAX_ROWS, TOOL_WIDTHS, rowsNeeded, visibleCount, sessionKey,
+  controlTitle, shortcutTitle, bilingualSelector, pillSelector, titleKey };
 
 },
 "layout-controller.cjs":(module,exports,load)=>{
 "use strict";
-const { TOOL_WIDTHS, MAX_ROWS, rowsNeeded, visibleCount, sessionKey, controlTitle, shortcutTitle } = load("layout-logic.cjs");
+const { TOOL_WIDTHS, MAX_ROWS, rowsNeeded, visibleCount, sessionKey,
+  shortcutTitle, pillSelector, titleKey } = load("layout-logic.cjs");
 const { createNativeGoalFilter } = load("native-goal-ui.cjs");
 
 // User-approved access: our own marked toolbar/buttons and their dimensions only.
@@ -655,14 +820,16 @@ function createLayouts({ getItems, onChange = () => {}, onMeasure = () => {}, on
   const queued = new Set();
   const states = new Map();
   let stopped = false;
-  const markerPrefix = "Schnellanweisungen: Einstellungen · ";
+  const pill = '[data-slot="session-plugin-pill"]';
+  const control = (row, kind, key) => Array.from(row.querySelectorAll(pill + pillSelector(kind)))
+    .find((node) => titleKey(node.getAttribute("aria-label")?.split("\n")[0], kind) === key);
   function state(key, reason, details = {}) {
     if (states.get(key) === reason) return;
     states.set(key, reason);
     onEvent("layout_state", { reason, ...details });
   }
   function markers() {
-    return doc ? Array.from(doc.querySelectorAll('[data-slot="session-plugin-pill"][aria-label^="Schnellanweisungen: Einstellungen · "]')) : [];
+    return doc ? Array.from(doc.querySelectorAll(pill + pillSelector("Einstellungen"))) : [];
   }
   function ensureKey(key) {
     if (stopped) return undefined;
@@ -670,26 +837,25 @@ function createLayouts({ getItems, onChange = () => {}, onMeasure = () => {}, on
     if (!key || !doc || !Observer) { state(key, "environment_unavailable"); return undefined; }
     const available = markers();
     const marker = available
-      .find((node) => node.getAttribute("aria-label") === controlTitle("Einstellungen", key));
+      .find((node) => titleKey(node.getAttribute("aria-label"), "Einstellungen") === key);
     const row = marker?.parentElement;
     if (!row || row.getAttribute("data-component") !== "session-plugin-pills") {
       state(key, "marker_missing", { markers: available.length }); return undefined;
     }
     if (live.get(key)?.row === row) return live.get(key);
     live.get(key)?.dispose();
-    const add = Array.from(row.querySelectorAll('[data-slot="session-plugin-pill"][aria-label^="Schnellanweisungen: Hinzufügen · "]'))
-      .find((node) => node.getAttribute("aria-label") === controlTitle("Hinzufügen", key));
+    const add = control(row, "Hinzufügen", key);
     if (!add) { state(key, "add_missing"); return undefined; }
     const originals = new Map();
     let disposed = false, lastReport = "", failed = false;
     const nativeGoal = createNativeGoalFilter({ row, Observer: Mutation, onChange: () => schedule(key) });
     function controls() {
-      const goal = Array.from(row.querySelectorAll('[data-slot="session-plugin-pill"][aria-label^="Schnellanweisungen: Ziel · "]'))
-        .find((node) => node.getAttribute("aria-label")?.startsWith(controlTitle("Ziel", key) + "\n"));
+      const goal = control(row, "Ziel", key);
       // Other than the explicitly replaced native Goal, collect geometry only.
       // Their status pills precede our controls in the same host flex row.
       const prefix = Array.from(row.children).filter((node) => node.getAttribute("data-slot") === "session-plugin-pill"
-        && !node.getAttribute("aria-label")?.startsWith("Schnellanweisungen:") && node.getBoundingClientRect().width > 0);
+        && !["Button", "Ziel", "Hinzufügen", "Einstellungen"].some((kind) =>
+          titleKey(node.getAttribute("aria-label"), kind) !== undefined) && node.getBoundingClientRect().width > 0);
       const prefixWidths = prefix.map((node) => node.getBoundingClientRect().width);
       // Ziel + Plus are one wrapping unit (8px separation before Ziel,
       // 6px gap + 30px Plus); gear can wrap independently on narrow screens.
@@ -701,7 +867,7 @@ function createLayouts({ getItems, onChange = () => {}, onMeasure = () => {}, on
       const width = row.clientWidth;
       if (!(width >= 30)) throw Error("Die Leistenbreite ist noch nicht verfügbar. Bitte den Chat anzeigen und erneut versuchen.");
       const probe = add.cloneNode(true);
-      probe.setAttribute("aria-label", "Schnellanweisungen: Messung");
+      probe.removeAttribute("aria-label");
       probe.setAttribute("aria-hidden", "true");
       probe.inert = true;
       probe.tabIndex = -1;
@@ -735,9 +901,11 @@ function createLayouts({ getItems, onChange = () => {}, onMeasure = () => {}, on
           nativeGoal.refresh();
           const { goal, prefix, prefixWidths, tools } = controls();
           const count = visibleCount(widths, width, tools, prefixWidths);
-          const buttons = Array.from(row.querySelectorAll('[data-slot="session-plugin-pill"][aria-label^="Schnellanweisungen: Button "]'));
+          const buttons = Array.from(row.querySelectorAll(pill + pillSelector("Button")));
+          const byTitle = new Map(buttons.map((node) => [node.getAttribute("aria-label"), node]));
+          const find = (item) => byTitle.get(shortcutTitle(item, key, "de")) ?? byTitle.get(shortcutTitle(item, key, "en"));
           items.forEach((item, index) => {
-            const node = buttons.find((node) => node.getAttribute("aria-label") === shortcutTitle(item, key));
+            const node = find(item);
             if (node) {
               setVisible(node, index < count);
               // Native mouse tooltip, plain text only. Aria-label and click
@@ -748,7 +916,7 @@ function createLayouts({ getItems, onChange = () => {}, onMeasure = () => {}, on
           const overflow = items.length - count;
           if (controller.overflow !== overflow) { controller.overflow = overflow; onChange(); }
           // Only user-approved geometry of our own marked toolbar/buttons.
-          const own = items.slice(0, count).map((item) => buttons.find((node) => node.getAttribute("aria-label") === shortcutTitle(item, key))).filter(Boolean);
+          const own = items.slice(0, count).map(find).filter(Boolean);
           const rects = [...prefix, ...own, ...(goal ? [goal] : []), add, marker].map((node) => node.getBoundingClientRect());
           const tops = [];
           for (const rect of rects) if (!tops.some((top) => Math.abs(top - rect.top) < 1)) tops.push(rect.top);
@@ -832,7 +1000,7 @@ function createLayouts({ getItems, onChange = () => {}, onMeasure = () => {}, on
     const key = sessionKey(input);
     if (key) return ensureKey(key);
     const visible = markers().filter((node) => node.parentElement?.isConnected && node.parentElement.clientWidth >= 30);
-    if (visible.length === 1) return ensureKey(visible[0].getAttribute("aria-label").slice(markerPrefix.length));
+    if (visible.length === 1) return ensureKey(titleKey(visible[0].getAttribute("aria-label"), "Einstellungen"));
     return undefined;
   }
   return {
@@ -1006,7 +1174,8 @@ module.exports = { DEFAULT_GOAL, GOAL_RPC, checkedGoal, validateGoalText, create
 "native-goal-ui.cjs":(module,exports,load)=>{
 "use strict";
 
-// Verified against installed 2.2.5 Goal i18n, renderer and icon sprite contract.
+// OpenCode 2.5 ships an English-only Goal catalog and registered status icons.
+// Keep the older 2.2.5 label and built-in icon pairs for compatible hosts.
 // Inspect only direct toolbar pills, never their objective/title or chat DOM.
 const NATIVE_GOAL_VIEWS = {
   Goal: "outline-steer",
@@ -1014,16 +1183,17 @@ const NATIVE_GOAL_VIEWS = {
   "Goal met": "circle-check",
 };
 const NATIVE_GOAL_MARKER = "data-oc-shortcuts-native-goal";
+const REGISTERED_GOAL_LABELS = new Set(["Following goal", "Goal paused", "Goal reached"]);
 
 function isNativeGoalPill(node) {
   if (node.getAttribute("data-slot") !== "session-plugin-pill"
     || node.getAttribute("aria-haspopup") !== "dialog") return false;
   const label = node.lastElementChild;
   if (label?.tagName !== "SPAN") return false;
-  const icon = NATIVE_GOAL_VIEWS[label.textContent];
-  if (!icon) return false;
   const href = node.querySelector('svg[data-slot="icon-svg"] > use')?.getAttribute("href");
-  return href === `#opencode-v2-icon-${icon}` || href === `#opencode-v2-icon-new-${icon}`;
+  if (REGISTERED_GOAL_LABELS.has(label.textContent) && /^#opencode-v2-icon-registered-\d+$/.test(href)) return true;
+  const icon = Object.hasOwn(NATIVE_GOAL_VIEWS, label.textContent) && NATIVE_GOAL_VIEWS[label.textContent];
+  return !!icon && (href === `#opencode-v2-icon-${icon}` || href === `#opencode-v2-icon-new-${icon}`);
 }
 
 function createNativeGoalFilter({ row, Observer, onChange = () => {} }) {

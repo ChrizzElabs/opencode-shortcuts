@@ -5,18 +5,20 @@ const { Schema } = require("effect");
 const { createComponent: C, createSignal, createEffect, For } = require("solid-js");
 const { template, insert, spread } = require("solid-js/web");
 const { DEFAULTS, LIMITS, save, move, createRunner } = require("./shortcut-logic.cjs");
-const { controlTitle, shortcutTitle, sessionKey } = require("./layout-logic.cjs");
+const { controlTitle, shortcutTitle, sessionKey, pillSelector, bilingualSelector } = require("./layout-logic.cjs");
 const { createLayouts } = require("./layout-controller.cjs");
 const { DEFAULT_GOAL, validateGoalText, createGoals } = require("./goal-controller.cjs");
+const { languageFor, translate, displayError } = require("./language.cjs");
 
 // Supported Style contribution plus user-approved own-toolbar geometry only.
 // These data attributes were checked against the installed 2.2.5 renderer.
-const dock = '[data-component="session-composer-dock"] > div > div:has(> [data-component="session-composer-lane"] [aria-label^="Schnellanweisungen: Einstellungen · "])';
+const dock = `[data-component="session-composer-dock"] > div > div:has(> [data-component="session-composer-lane"] ${pillSelector("Einstellungen")})`;
 const lane = `${dock} > [data-component="session-composer-lane"]`;
 const pills = `${lane} > [data-component="session-plugin-pills"]`;
-const addButton = `${pills} > [aria-label^="Schnellanweisungen: Hinzufügen · "]`;
-const settingsButton = `${pills} > [aria-label^="Schnellanweisungen: Einstellungen · "]`;
-const goalButton = `${pills} > [aria-label^="Schnellanweisungen: Ziel · "]`;
+const addButton = `${pills} > ${pillSelector("Hinzufügen")}`;
+const settingsButton = `${pills} > ${pillSelector("Einstellungen")}`;
+const goalButton = `${pills} > ${pillSelector("Ziel")}`;
+const goalStatus = (text) => bilingualSelector("aria-label", "*=", (language) => translate(language, text));
 const styles = `
 ${dock} > * { order: 0; }
 ${dock} > :last-child { order: 2; }
@@ -40,10 +42,10 @@ ${settingsButton} > span:empty { display: none; }
 /* Reserve the following Plus while flex lays out Ziel; the Plus cancels that
    reservation. They wrap as a pair without moving host-owned DOM nodes. */
 ${goalButton} { position: relative; margin-left: 8px; margin-right: 36px; min-width: 46px; justify-content: center; }
-${goalButton} + [aria-label^="Schnellanweisungen: Hinzufügen · "] { margin-left: -36px; }
+${goalButton} + ${pillSelector("Hinzufügen")} { margin-left: -36px; }
 ${goalButton}::before { content: ""; position: absolute; left: -6px; top: 5px; height: 18px; border-left: 1px solid var(--v2-border-base, #8886); }
-${goalButton}[aria-label*="Status: aktiv"] { background: #15713e !important; color: #ffffff !important; border: 1px solid #42c47d; }
-${goalButton}[aria-label*="Umschalten läuft"] { opacity: .65; cursor: wait; }
+${goalButton}${bilingualSelector("aria-label", "*=", (language) => `Status: ${translate(language, "aktiv")}`)} { background: #15713e !important; color: #ffffff !important; border: 1px solid #42c47d; }
+${goalButton}${goalStatus("Umschalten läuft")} { opacity: .65; cursor: wait; }
 .oc-shortcuts-goal-options { padding-bottom: 12px; border-bottom: 1px solid var(--v2-border-base, #8884); }
 .oc-shortcuts .oc-shortcuts-check { display: flex; flex-direction: row; align-items: center; gap: 8px; }
 .oc-shortcuts-goal-options details > summary { cursor: pointer; font-size: 12px; }
@@ -72,12 +74,11 @@ ${goalButton}[aria-label*="Umschalten läuft"] { opacity: .65; cursor: wait; }
 const boxTemplate = template('<div></div>');
 const textTemplate = template('<p></p>');
 const labelTemplate = template('<label></label>');
-const areaTemplate = template('<textarea aria-label="Vollständige Anweisung" placeholder="Welche vollständige Anweisung soll der Button geben?"></textarea>');
-const selectTemplate = template('<select aria-label="Beim Anklicken"><option value="send">Direkt senden</option><option value="insert">Nur einfügen</option></select>');
-const checkTemplate = template('<input type="checkbox" aria-label="Ziel-Taste anzeigen">');
-const goalAreaTemplate = template('<textarea aria-label="Auftrag für Ziel" placeholder="Welches Projektziel soll verfolgt werden?"></textarea>');
+const areaTemplate = template('<textarea></textarea>');
+const selectTemplate = template('<select><option value="send"></option><option value="insert"></option></select>');
+const checkTemplate = template('<input type="checkbox">');
 const detailsTemplate = template('<details></details>');
-const summaryTemplate = template('<summary>Zielauftrag bearbeiten</summary>');
+const summaryTemplate = template('<summary></summary>');
 
 function Box(children, className = "oc-shortcuts", props = {}) {
   const node = boxTemplate();
@@ -98,6 +99,10 @@ function Label(title, field) {
 }
 
 function setup(ctx) {
+  const language = () => languageFor(ctx.locale?.locale?.()
+    || globalThis.document?.documentElement?.lang || globalThis.navigator?.language);
+  const t = (text) => translate(language(), text);
+  const label = (text) => () => t(text);
   let clickSequence = 0, logSequence = 0;
   const generation = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
   // Metadata only. No IDs/names, prompt text, directories, errors or responses.
@@ -135,35 +140,37 @@ function setup(ctx) {
     onMeasure: (report) => console.info("[plugin] opencode-shortcuts toolbar " + JSON.stringify(report)),
   });
   const goals = createGoals({ onChange: () => { setGoalRevision((n) => n + 1); layouts.refresh(); },
-    onError: (error) => ctx.toast.show({ variant: "error", title: "Ziel-Umschaltung nicht bestätigt",
-      description: `${error.message} Keine automatische Wiederholung. Bitte den angezeigten Zustand prüfen.` }),
+    onError: (error) => ctx.toast.show({ variant: "error", title: t("Ziel-Umschaltung nicht bestätigt"),
+       description: `${displayError(t, error.message, "Zielzustand nicht lesbar.")} ${t("Keine automatische Wiederholung. Bitte den angezeigten Zustand prüfen.")}` }),
   });
   const currentTarget = () => ({ session: ctx.sessions?.current(), screen: ctx.screen?.current() });
   let targetKey, targetEpoch = 0;
   createEffect(() => { store.value.items.map((item) => `${item.id}:${item.title}:${item.text}`).join("|"); layouts.refresh(); });
   createEffect(() => { if (!prefs.value.enabled) goals.reset(); layouts.refresh(); });
+  createEffect(() => { language(); layouts.refresh(); });
   const run = createRunner({
     onEvent: diagnostic,
     onBlocked(reason) {
       if (["cooldown", "confirmation_declined", "disposed"].includes(reason)) return;
       const inflight = reason === "inflight", resolved = reason === "resolved_during_confirmation";
-      ctx.toast.show({ title: inflight ? "Versand läuft noch" : resolved ? "Vorheriger Versand inzwischen bestätigt" : "Chatbindung nicht mehr gültig",
-        description: inflight ? "Kein weiterer Versand ausgelöst. Nach spätestens 10 Sekunden wird der offene Versuch abgebrochen und sein Status angezeigt."
-          : resolved ? "Keine zweite Nachricht gesendet." : "Keine Nachricht gesendet. Bitte die Taste im gewünschten Chat erneut anklicken." });
+       ctx.toast.show({ title: t(inflight ? "Versand läuft noch" : resolved ? "Vorheriger Versand inzwischen bestätigt" : "Chatbindung nicht mehr gültig"),
+         description: t(inflight ? "Kein weiterer Versand ausgelöst. Nach spätestens 10 Sekunden wird der offene Versuch abgebrochen und sein Status angezeigt."
+           : resolved ? "Keine zweite Nachricht gesendet." : "Keine Nachricht gesendet. Bitte die Taste im gewünschten Chat erneut anklicken.") });
     },
-    onSlow() { ctx.toast.show({ title: "Versand wartet auf OpenCode",
-      description: "Seit 5 Sekunden keine Annahmebestätigung. Abbruch nach insgesamt 10 Sekunden; kein automatischer Neuversand." }); },
-    confirmUncertain: () => ctx.dialogs.confirm({ title: "Vorheriger Versand unbestätigt",
-      description: "Der vorherige Versuch wurde beendet, könnte im ursprünglichen Chat aber bereits angekommen sein. Prüfe dort den Verlauf. Möchtest du trotzdem eine neue Anweisung senden? Eine doppelte Übermittlung ist möglich.",
-      confirm: "Trotzdem senden", cancel: "Nicht senden" }),
+     onSlow() { ctx.toast.show({ title: t("Versand wartet auf OpenCode"),
+       description: t("Seit 5 Sekunden keine Annahmebestätigung. Abbruch nach insgesamt 10 Sekunden; kein automatischer Neuversand.") }); },
+     confirmUncertain: () => ctx.dialogs.confirm({ title: t("Vorheriger Versand unbestätigt"),
+       description: t("Der vorherige Versuch wurde beendet, könnte im ursprünglichen Chat aber bereits angekommen sein. Prüfe dort den Verlauf. Möchtest du trotzdem eine neue Anweisung senden? Eine doppelte Übermittlung ist möglich."),
+       confirm: t("Trotzdem senden"), cancel: t("Nicht senden") }),
     onError(error, sending, details) {
-      const cancelled = details.reason === "deadline" ? "Nach 10 Sekunden abgebrochen. "
-        : details.reason === "navigation" ? "Wegen Chatwechsel abgebrochen. " : "Versuch beendet. ";
-      ctx.toast.show({ variant: "error", title: sending ? "Versand nicht bestätigt" : details.uncertain ? "Einfügen nicht bestätigt" : "Einfügen nicht möglich",
-        description: sending ? details.uncertain
-          ? cancelled + "Keine automatische Wiederholung. Annahme im ursprünglichen Chat unklar; prüfe dort den Verlauf vor einem neuen Versand."
-          : "Keine Nachricht gesendet. Bitte Chat und Serververbindung prüfen und erneut anklicken."
-          : details.uncertain ? cancelled + "Einfügen im ursprünglichen Chat unbestätigt. Dort vor erneutem Klick prüfen; kein automatischer Neuversuch." : error.message });
+       const cancelled = t(details.reason === "deadline" ? "Nach 10 Sekunden abgebrochen."
+         : details.reason === "navigation" ? "Wegen Chatwechsel abgebrochen." : "Versuch beendet.") + " ";
+       ctx.toast.show({ variant: "error", title: t(sending ? "Versand nicht bestätigt" : details.uncertain ? "Einfügen nicht bestätigt" : "Einfügen nicht möglich"),
+         description: sending ? details.uncertain
+           ? cancelled + t("Keine automatische Wiederholung. Annahme im ursprünglichen Chat unklar; prüfe dort den Verlauf vor einem neuen Versand.")
+           : t("Keine Nachricht gesendet. Bitte Chat und Serververbindung prüfen und erneut anklicken.")
+           : details.uncertain ? cancelled + t("Einfügen im ursprünglichen Chat unbestätigt. Dort vor erneutem Klick prüfen; kein automatischer Neuversuch.")
+             : displayError(t, error.message, "Bitte im gewünschten Chat erneut versuchen.") });
     },
   });
   createEffect(() => {
@@ -183,25 +190,28 @@ function setup(ctx) {
   function GoalOptions() {
     const [draft, setDraft] = createSignal(prefs.value.objective);
     const [error, setError] = createSignal("");
-    const check = checkTemplate(), area = goalAreaTemplate(), details = detailsTemplate();
-    spread(check, { get checked() { return prefs.value.enabled; }, onChange: (event) => {
+     const check = checkTemplate(), area = areaTemplate(), details = detailsTemplate(), summary = summaryTemplate();
+     spread(check, { get "aria-label"() { return t("Ziel-Taste anzeigen"); }, get checked() { return prefs.value.enabled; }, onChange: (event) => {
       prefs.update((value) => { value.enabled = event.currentTarget.checked; }); layouts.refresh();
     } });
-    spread(area, { maxLength: 4000, get value() { return draft(); },
+     spread(area, { maxLength: 4000, get value() { return draft(); },
+       get "aria-label"() { return t("Auftrag für Ziel"); },
+       get placeholder() { return t("Welches Projektziel soll verfolgt werden?"); },
       get "aria-invalid"() { return String(!!error()); },
       onInput: (event) => { setDraft(event.currentTarget.value); setError(""); } });
-    insert(details, [summaryTemplate(), Box([Label("Auftrag für einen neuen Zielstart", area),
-      Text("Gilt für neue Ziele. Ein pausiertes Ziel wird mit seinem vorhandenen Auftrag fortgesetzt. Goal kann zusätzlichen Modellverbrauch auslösen."),
-      Text(error, "", { role: "alert" }),
-      C(ui.Button, { children: "Zielauftrag speichern", onClick: () => {
+     insert(summary, label("Zielauftrag bearbeiten"));
+     insert(details, [summary, Box([Label(label("Auftrag für einen neuen Zielstart"), area),
+       Text(label("Gilt für neue Ziele. Ein pausiertes Ziel wird mit seinem vorhandenen Auftrag fortgesetzt. Goal kann zusätzlichen Modellverbrauch auslösen.")),
+       Text(() => t(error()), "", { role: "alert" }),
+       C(ui.Button, { get children() { return t("Zielauftrag speichern"); }, onClick: () => {
         try { const text = validateGoalText(draft()); prefs.update((value) => { value.objective = text; });
-          setError(""); ctx.toast.show({ title: "Zielauftrag gespeichert" });
+           setError(""); ctx.toast.show({ title: t("Zielauftrag gespeichert") });
         } catch (reason) { setError(reason.message); }
       } }),
     ])]);
-    const checkLabel = labelTemplate(); spread(checkLabel, { class: "oc-shortcuts-check" }); insert(checkLabel, [check, "Ziel-Taste anzeigen"]);
+     const checkLabel = labelTemplate(); spread(checkLabel, { class: "oc-shortcuts-check" }); insert(checkLabel, [check, label("Ziel-Taste anzeigen")]);
     return Box([checkLabel,
-      Text("Blendet die feste Taste ein oder aus. Laufende Ziele werden dadurch nicht pausiert. Ausschalten über die Ziel-Taste pausiert weitere automatische Schritte; laufende Arbeit wird nicht abgebrochen."),
+       Text(label("Blendet die feste Taste ein oder aus. Laufende Ziele werden dadurch nicht pausiert. Ausschalten über die Ziel-Taste pausiert weitere automatische Schritte; laufende Arbeit wird nicht abgebrochen.")),
       details,
     ], "oc-shortcuts oc-shortcuts-goal-options");
   }
@@ -235,7 +245,7 @@ function setup(ctx) {
         layouts.refresh();
         if (props.view === "add") props.close();
         else select(next.find((item) => item.id === id));
-        ctx.toast.show({ title: before ? "Shortcut gespeichert" : "Shortcut hinzugefügt" });
+         ctx.toast.show({ title: t(before ? "Shortcut gespeichert" : "Shortcut hinzugefügt") });
       } catch (reason) { setError(reason.message); setFields(reason.fields ?? {}); }
     }
     function remove(item) {
@@ -258,42 +268,52 @@ function setup(ctx) {
         clearError();
       } catch (reason) { setError(reason.message); }
     }
-    function Status() { return Text(error, "", { role: "alert", "aria-live": "polite" }); }
+     function Status() {
+       return Text(() => Object.keys(fields()).length ? Object.values(fields()).map(t).join(" ") : t(error()),
+         "", { role: "alert", "aria-live": "polite" });
+     }
     function Editor() {
       const area = areaTemplate(), action = selectTemplate();
-      spread(area, { maxLength: LIMITS.text, get value() { return text(); },
+       spread(area, { maxLength: LIMITS.text, get value() { return text(); },
+         get "aria-label"() { return t("Vollständige Anweisung"); },
+         get placeholder() { return t("Welche vollständige Anweisung soll der Button geben?"); },
         get "aria-invalid"() { return String(!!fields().text); },
         onInput: (event) => { setText(event.currentTarget.value); clearError(); } });
-      spread(action, { get value() { return mode(); }, onChange: (event) => setMode(event.currentTarget.value) });
+       insert(action.firstChild, label("Direkt senden"));
+       insert(action.lastChild, label("Nur einfügen"));
+       spread(action, { get "aria-label"() { return t("Beim Anklicken"); },
+         get value() { return mode(); }, onChange: (event) => setMode(event.currentTarget.value) });
       return Box([
-        props.view === "add" ? null : Text(() => editing() ? "Bearbeiten" : "Neu", "oc-shortcuts-heading"),
-        Label("Name", C(ui.TextInput, { label: "Buttonname", get value() { return title(); },
-          get invalid() { return !!fields().title; },
-          onInput: (value) => { setTitle(value); clearError(); }, placeholder: "Leer = Kurzfassung der Beschreibung" })),
-        Text(() => fields().title ?? "", "", { role: "alert" }),
-        Label("Anweisung", area), Text(() => fields().text ?? "", "", { role: "alert" }), Label("Aktion", action),
+         props.view === "add" ? null : Text(() => t(editing() ? "Bearbeiten" : "Neu"), "oc-shortcuts-heading"),
+         Label("Name", C(ui.TextInput, { get label() { return t("Buttonname"); }, get value() { return title(); },
+           get invalid() { return !!fields().title; },
+           onInput: (value) => { setTitle(value); clearError(); },
+           get placeholder() { return t("Leer = Kurzfassung der Beschreibung"); } })),
+         Text(() => t(fields().title ?? ""), "", { role: "alert" }),
+         Label(label("Anweisung"), area), Text(() => t(fields().text ?? ""), "", { role: "alert" }), Label(label("Aktion"), action),
       ], "oc-shortcuts oc-shortcuts-editor");
     }
     function List() {
       return Box([
         Box([Text("Buttons", "oc-shortcuts-heading"),
-          C(ui.Button, { children: "+ Neu", onClick: () => select(null) })], "oc-shortcuts-row"),
-        Text(() => overflow() ? `${overflow()} weitere Buttons passen bei dieser Fensterbreite nicht in zwei Zeilen. Sie bleiben hier bearbeitbar.` : ""),
-        () => store.value.items.length ? null : Text("Noch keine Buttons."),
+           C(ui.Button, { get children() { return t("+ Neu"); }, onClick: () => select(null) })], "oc-shortcuts-row"),
+         Text(() => overflow() ? `${overflow()} ${t("weitere Buttons passen bei dieser Fensterbreite nicht in zwei Zeilen. Sie bleiben hier bearbeitbar.")}` : ""),
+         () => store.value.items.length ? null : Text(label("Noch keine Buttons.")),
         C(For, { get each() { return store.value.items; }, children: (item, index) => {
           const card = Box([
             C(ui.Button, { get children() { return item.title; }, onClick: () => select(item) }),
             Text(() => item.text, "oc-shortcuts-preview"),
             Box([
-              C(ui.Tooltip, { value: "Nach links verschieben", get children() { return C(ui.Button, {
-                children: "←", get disabled() { return index() === 0; },
-                onClick: () => reorder(item, -1),
-              }); } }),
-              C(ui.Tooltip, { value: "Nach rechts verschieben", get children() { return C(ui.Button, {
-                children: "→", get disabled() { return index() === store.value.items.length - 1; },
-                onClick: () => reorder(item, 1),
-              }); } }),
-              C(ui.IconButton, { icon: "trash", label: "Löschen", variant: "ghost-muted", onClick: () => remove(item) }),
+               C(ui.IconButton, { icon: "arrow-left", variant: "ghost-muted",
+                 get label() { return t("Nach links verschieben"); },
+                 get disabled() { return index() === 0; }, onClick: () => reorder(item, -1),
+               }),
+               C(ui.IconButton, { icon: "arrow-right", variant: "ghost-muted",
+                 get label() { return t("Nach rechts verschieben"); },
+                 get disabled() { return index() === store.value.items.length - 1; },
+                 onClick: () => reorder(item, 1),
+               }),
+               C(ui.IconButton, { icon: "trash", get label() { return t("Löschen"); }, variant: "ghost-muted", onClick: () => remove(item) }),
             ], "oc-shortcuts-row"),
           ], "oc-shortcuts-card");
           spread(card, { get "data-selected"() { return String(editing()?.id === item.id); } });
@@ -302,20 +322,20 @@ function setup(ctx) {
       ], "oc-shortcuts-list");
     }
     if (props.inline) return Box([
-      Text("Schnellanweisungen", "oc-shortcuts-heading"),
+       Text(label("Schnellanweisungen"), "oc-shortcuts-heading"),
       C(GoalOptions, {}),
       Box([C(List, {}), C(Editor, {})], "oc-shortcuts oc-shortcuts-grid"),
       C(Status, {}),
       Box([C(ui.Button, { variant: "contrast",
-        get children() { return editing() ? "Speichern" : "Hinzufügen"; }, onClick: commit,
+         get children() { return t(editing() ? "Speichern" : "Hinzufügen"); }, onClick: commit,
       })], "oc-shortcuts-row"),
     ]);
     return C(ui.Dialog, {
-      title: props.view === "add" ? "Neuer Button" : "Schnellanweisungen",
+       get title() { return t(props.view === "add" ? "Neuer Button" : "Schnellanweisungen"); },
       size: props.view === "add" ? "large" : "x-large",
       get footer() { return Box([C(Status, {}), Box([
-        C(ui.Button, { children: props.view === "add" ? "Abbrechen" : "Schließen", onClick: props.close }),
-        C(ui.Button, { variant: "contrast", get children() { return editing() ? "Speichern" : "Hinzufügen"; }, onClick: commit }),
+         C(ui.Button, { get children() { return t(props.view === "add" ? "Abbrechen" : "Schließen"); }, onClick: props.close }),
+         C(ui.Button, { variant: "contrast", get children() { return t(editing() ? "Speichern" : "Hinzufügen"); }, onClick: commit }),
       ], "oc-shortcuts-row")]); },
       get children() { return props.view === "add" ? C(Editor, {})
         : Box([C(GoalOptions, {}), Box([C(List, {}), C(Editor, {})], "oc-shortcuts oc-shortcuts-grid")]); },
@@ -336,7 +356,7 @@ function setup(ctx) {
           if (!current) return undefined;
           const shownKey = sessionKey(input), shownEpoch = navigationRevision();
           layouts.wake(input);
-          return { label: current.title, title: shortcutTitle(current, sessionKey(input)), run() {
+           return { label: current.title, title: shortcutTitle(current, sessionKey(input), language()), run() {
             const attempt = click("shortcut", input);
             if (dialogBlocked(attempt)) return;
             // Resolve by stable ID at click time; a rendered view can outlive an edit.
@@ -365,8 +385,8 @@ function setup(ctx) {
     goalRevision();
     const state = goals.view(input);
     layouts.wake(input);
-    return { label: "Ziel", tone: state.active ? "success" : undefined,
-      title: `${controlTitle("Ziel", sessionKey(input))}\nStatus: ${state.state}${state.busy ? "\nUmschalten läuft" : ""}\n${state.detail}`,
+     return { label: t("Ziel"), tone: state.active ? "success" : undefined,
+       title: `${controlTitle("Ziel", sessionKey(input), language())}\nStatus: ${t(state.state)}${state.busy ? `\n${t("Umschalten läuft")}` : ""}\n${displayError(t, state.detail, "Zielzustand nicht lesbar.")}`,
       run() {
         const attempt = click("goal", input);
         if (dialogBlocked(attempt)) return;
@@ -378,14 +398,15 @@ function setup(ctx) {
     };
   } });
   ctx.add(ComposerPill, { id: "add", order: 100000,
-    show: (input) => { layouts.wake(input); return { label: "+", title: controlTitle("Hinzufügen", sessionKey(input)), run: () => openManager("add", { session: input.session, screen: input.screen }) }; } });
+     show: (input) => { layouts.wake(input); return { label: "+", title: controlTitle("Hinzufügen", sessionKey(input), language()), run: () => openManager("add", { session: input.session, screen: input.screen }) }; } });
   ctx.add(ComposerPill, { id: "settings", order: 100001,
-    show: (input) => { layouts.wake(input); return { label: "", icon: "settings-gear", title: controlTitle("Einstellungen", sessionKey(input)), run: () => openManager("manage", { session: input.session, screen: input.screen }) }; } });
-  ctx.add(Command, { id: "manage", title: "Schnellanweisungen verwalten", group: "Schnellanweisungen", run: () => openManager() });
+     show: (input) => { layouts.wake(input); return { label: "", icon: "settings-gear", title: controlTitle("Einstellungen", sessionKey(input), language()), run: () => openManager("manage", { session: input.session, screen: input.screen }) }; } });
+   ctx.add(Command, { id: "manage", get title() { return t("Schnellanweisungen verwalten"); },
+     get group() { return t("Schnellanweisungen"); }, run: () => openManager() });
   // 2.2.5 does not expose the SettingsLayout/Section/Row shown in newer docs.
-  ctx.add(SettingsPage, { id: "quick-instructions", title: "Schnellanweisungen", icon: "prompt",
+   ctx.add(SettingsPage, { id: "quick-instructions", get title() { return t("Schnellanweisungen"); }, icon: "prompt",
     render: () => C(Manager, { view: "manage", inline: true }) });
-  console.info("[plugin] opencode-shortcuts 1.0.0 ready");
+   console.info("[plugin] opencode-shortcuts 1.1.0 ready");
   diagnostic("setup");
   return () => { diagnostic("cleanup"); run.dispose(); goals.dispose(); layouts.dispose(); };
 }

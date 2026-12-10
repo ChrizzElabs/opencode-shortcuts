@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 
 // Sources are already CommonJS/Solid primitives (no JSX). Like the existing
 // bridge build, bundle local modules only; no toolchain download is necessary.
-const sources = ['gui-source.cjs', 'shortcut-logic.cjs', 'layout-logic.cjs', 'layout-controller.cjs', 'goal-controller.cjs', 'native-goal-ui.cjs'];
+const sources = ['gui-source.cjs', 'language.cjs', 'shortcut-logic.cjs', 'layout-logic.cjs', 'layout-controller.cjs', 'goal-controller.cjs', 'native-goal-ui.cjs'];
 const externals = new Set(['@opencode/plugin/gui', 'effect', 'solid-js', 'solid-js/web']);
 const modules = [];
 for (const name of sources) {

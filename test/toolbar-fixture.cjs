@@ -1,8 +1,9 @@
 "use strict";
 // Synthetic own-toolbar DOM. No browser, screenshots, chat contents, or network.
 const assert = require("node:assert/strict");
-const { controlTitle, shortcutTitle } = require("../layout-logic.cjs");
-function toolbarFixture({ getItems, width = 1000, key = "server-a:session-a", getGoal = () => false, foreignWidths = [], getNativeGoal = () => null }) {
+const { controlTitle, shortcutTitle, pillSelector } = require("../layout-logic.cjs");
+function toolbarFixture({ getItems, width = 1000, key = "server-a:session-a", getGoal = () => false,
+  foreignWidths = [], getNativeGoal = () => null, getLanguage = () => "de" }) {
   const tasks = [], observers = [], nodes = new Map();
   const labelWidth = (text) => 20 + Array.from(text).reduce((sum, c) => sum + (c === "W" ? 12 : c === "i" ? 3 : 8), 0);
   class Node {
@@ -33,19 +34,22 @@ function toolbarFixture({ getItems, width = 1000, key = "server-a:session-a", ge
     getAttribute: (name) => name === "data-component" ? "session-plugin-pills" : null,
     appendChild(node) { this.children.push(node); node.parentElement = this; },
     querySelectorAll(selector) {
-      assert.ok(selector.startsWith('[data-slot="session-plugin-pill"][aria-label^="Schnellanweisungen: '), selector);
-      sync(); const prefix = selector.match(/aria-label\^="([^"]+)"/)?.[1];
-      return this.children.filter((x) => x.getAttribute("aria-label")?.startsWith(prefix));
+       assert.ok(selector.startsWith('[data-slot="session-plugin-pill"]:is('), selector);
+       sync();
+       const prefixes = [...selector.matchAll(/aria-label\^="([^"]+)"/g)].map((match) => match[1]);
+       return this.children.filter((x) => prefixes.some((prefix) => x.getAttribute("aria-label")?.startsWith(prefix)));
     },
   };
   function sync() {
+    const language = getLanguage();
     const desired = foreignWidths.map((w, i) => ({ id: `foreign-${i}`, title: "Native status", text: "", width: w }))
-      .concat(getItems().map((item) => ({ id: item.id, title: shortcutTitle(item, key), text: item.title })));
+       .concat(getItems().map((item) => ({ id: item.id, title: shortcutTitle(item, key, language), text: item.title })));
     const native = getNativeGoal();
     if (native) desired.unshift({ id: "native-goal", title: "Native objective", text: native.label,
       width: 150, menu: true, icon: native.icon });
-    if (getGoal()) desired.push({ id: "goal", title: controlTitle("Ziel", key) + "\nStatus: aus", text: "Ziel" });
-    desired.push({ id: "add", title: controlTitle("Hinzufügen", key), text: "+" }, { id: "settings", title: controlTitle("Einstellungen", key), text: "" });
+     if (getGoal()) desired.push({ id: "goal", title: controlTitle("Ziel", key, language) + "\nStatus: off", text: language === "en" ? "Goal" : "Ziel" });
+     desired.push({ id: "add", title: controlTitle("Hinzufügen", key, language), text: "+" },
+       { id: "settings", title: controlTitle("Einstellungen", key, language), text: "" });
     const probes = row.children.filter((x) => x.id === "probe");
     row.children = desired.map((item) => {
       let node = nodes.get(item.id);
@@ -71,7 +75,7 @@ function toolbarFixture({ getItems, width = 1000, key = "server-a:session-a", ge
     return out;
   }
   const document = { querySelectorAll(selector) {
-    assert.equal(selector, '[data-slot="session-plugin-pill"][aria-label^="Schnellanweisungen: Einstellungen · "]');
+     assert.equal(selector, '[data-slot="session-plugin-pill"]' + pillSelector("Einstellungen"));
     sync(); return row.isConnected ? [nodes.get("settings")] : [];
   } };
   class ResizeObserver {
