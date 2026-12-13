@@ -26,6 +26,10 @@ Insert-only mode does not send anything. Send mode uses the active chat; an unre
 
 With Node.js 24: `node build.mjs`, then `node --test test/*.test.cjs`. The desktop host supplies GUI dependencies. No `npm install` is needed.
 
+## Support
+
+[Support ChrizzElabs on Ko-fi](https://ko-fi.com/chrizzelabs) with a voluntary contribution. Contributions do not unlock access or perks.
+
 ## License
 
 [MIT](LICENSE). External dependencies retain their own licenses.
