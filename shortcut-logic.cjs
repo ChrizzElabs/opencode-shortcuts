@@ -70,7 +70,7 @@ function createRunner({ now = Date.now, onError = () => {}, onEvent = () => {}, 
     const client = item?.mode === "send" ? server?.client : undefined;
     const nativeSession = client?.session, prompt = nativeSession?.prompt;
     const composer = input.screen?.composer;
-    const insert = composer?.insert;
+    const transfer = composer?.transfer;
     const bound = () => { try { return !disposed && (typeof input.bound !== "function" || input.bound()); } catch { return false; } };
     const attempt = click ?? ++sequence, started = now();
     const mode = item?.mode === "send" ? "send" : item?.mode === "insert" ? "insert" : "invalid";
@@ -85,14 +85,14 @@ function createRunner({ now = Date.now, onError = () => {}, onEvent = () => {}, 
     if (now() - (accepted.get(key) ?? -Infinity) < 800) return block("cooldown");
     const own = { started, state: "active" };
     locked.set(key, own);
-    let timer, deadline, stage = "pending_session", dispatched = false;
+    let timer, deadline, stage = "pending_session", dispatched = false, insertionStarted = false;
     const controller = new AbortController();
     const stop = new Promise(resolve => {
       own.cancel = reason => {
         if (own.state !== "active") return;
         own.state = "cancelled"; own.reason = reason;
         if (dispatched) uncertain.set(key, own);
-        emit("dispatch_cancelled", { reason, uncertain: dispatched });
+        emit(mode === "send" ? "dispatch_cancelled" : "insert_cancelled", { reason, uncertain: dispatched || insertionStarted });
         controller.abort();
         resolve(cancelled);
       };
@@ -103,16 +103,28 @@ function createRunner({ now = Date.now, onError = () => {}, onEvent = () => {}, 
       const value = validate(item);
       if (value.mode === "insert") {
         stage = "composer";
-        if (typeof insert !== "function" || composer.quotable?.() === false) {
-          throw Error("In diesem Chat ist kein Texteingabefeld zum Einfügen verfügbar.");
-        }
-        // The host captures the routed draft at this synchronous call. It may
-        // queue the edit for that same draft, but returns no receipt or signal.
+        if (typeof transfer !== "function") throw Error("Der geladene OpenCode-Host bietet kein sicher gebundenes Einfügen. Kein Text eingefügt.");
         if (!bound()) return block("target_changed");
-        insert.call(composer, value.text);
+        emit("insert_start");
+        deadline = setTimer(() => own.cancel("deadline"), deadlineMs);
+        if (own.state === "cancelled") throw Error("Einfügen vor Übergabe abgebrochen.");
+        insertionStarted = true;
+        const work = Promise.resolve(transfer.call(composer, { text: value.text, submit: false,
+          signal: controller.signal, bound }));
+        const receipt = await Promise.race([work.then(result => {
+          if (own.state === "cancelled") emit(result?.insertion === "applied" ? "insert_late_applied" : "insert_late_refused");
+          return result;
+        }, error => { if (own.state === "cancelled") emit("insert_late_failed"); throw error; }), stop]);
+        if (receipt === cancelled) throw Error("Einfügen abgebrochen; Ergebnis im ursprünglichen Chat unbestätigt.");
+        insertionStarted = false;
+        if (receipt?.insertion !== "applied") {
+          emit("insert_refused");
+          throw Error("OpenCode hat das Einfügen nicht angewendet. Bitte im gewünschten Chat erneut anklicken.");
+        }
         own.state = "settled";
+        // A focus failure must not turn an acknowledged insertion into failure.
         if (bound()) safely(() => composer.focus());
-        emit("insert_handed_off");
+        emit("inserted");
       } else {
         const previous = uncertain.get(key);
         if (previous) {
@@ -176,9 +188,9 @@ function createRunner({ now = Date.now, onError = () => {}, onEvent = () => {}, 
       return true;
     } catch (error) {
       // Never serialize error messages/stacks: transport errors may echo bodies.
-      emit("failed", { stage, uncertain: dispatched });
+      emit("failed", { stage, uncertain: dispatched || insertionStarted });
       if (dispatched && own.state !== "cancelled") uncertain.set(key, own);
-      safely(onError, error, mode === "send", { uncertain: dispatched, reason: own.reason, stage });
+      safely(onError, error, mode === "send", { uncertain: dispatched || insertionStarted, reason: own.reason, stage });
       return false;
     } finally {
       if (timer !== undefined) clearTimer(timer);

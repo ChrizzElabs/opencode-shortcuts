@@ -152,13 +152,8 @@ function setup(ctx) {
   createEffect(() => { language(); layouts.refresh(); });
   const run = createRunner({
     onEvent: diagnostic,
-     onBlocked(reason) {
-       if (["cooldown", "confirmation_declined", "disposed"].includes(reason)) return;
-       if (reason === "missing_target") {
-         ctx.toast.show({ title: t("Chat noch nicht angelegt"),
-           description: t("Lege den Chat zuerst über OpenCode an. Es wurde nichts eingefügt oder gesendet.") });
-         return;
-       }
+    onBlocked(reason) {
+      if (["cooldown", "confirmation_declined", "disposed"].includes(reason)) return;
       const inflight = reason === "inflight", resolved = reason === "resolved_during_confirmation";
        ctx.toast.show({ title: t(inflight ? "Versand läuft noch" : resolved ? "Vorheriger Versand inzwischen bestätigt" : "Chatbindung nicht mehr gültig"),
          description: t(inflight ? "Kein weiterer Versand ausgelöst. Nach spätestens 10 Sekunden wird der offene Versuch abgebrochen und sein Status angezeigt."
@@ -172,11 +167,12 @@ function setup(ctx) {
     onError(error, sending, details) {
        const cancelled = t(details.reason === "deadline" ? "Nach 10 Sekunden abgebrochen."
          : details.reason === "navigation" ? "Wegen Chatwechsel abgebrochen." : "Versuch beendet.") + " ";
-       ctx.toast.show({ variant: "error", title: t(sending ? "Versand nicht bestätigt" : "Einfügen nicht möglich"),
+       ctx.toast.show({ variant: "error", title: t(sending ? "Versand nicht bestätigt" : details.uncertain ? "Einfügen nicht bestätigt" : "Einfügen nicht möglich"),
          description: sending ? details.uncertain
            ? cancelled + t("Keine automatische Wiederholung. Annahme im ursprünglichen Chat unklar; prüfe dort den Verlauf vor einem neuen Versand.")
            : t("Keine Nachricht gesendet. Bitte Chat und Serververbindung prüfen und erneut anklicken.")
-           : displayError(t, error.message, "Bitte im gewünschten Chat erneut versuchen.") });
+           : details.uncertain ? cancelled + t("Einfügen im ursprünglichen Chat unbestätigt. Dort vor erneutem Klick prüfen; kein automatischer Neuversuch.")
+             : displayError(t, error.message, "Bitte im gewünschten Chat erneut versuchen.") });
     },
   });
   createEffect(() => {
@@ -186,7 +182,7 @@ function setup(ctx) {
     run.targetChanged(key);
     diagnostic("target_state", { targetEpoch, target: targetToken({ session }), available: !!key, pending: !!session?.pending,
       connected: !!session?.server?.connected, compatible: !!session?.server?.compatible,
-      boundInsert: typeof ctx.screen?.current()?.composer?.insert === "function" });
+      boundInsert: typeof ctx.screen?.current()?.composer?.transfer === "function" });
     // Probe the owned toolbar even if the host never invokes a pill's show.
     // No retries, global observers, or chat DOM reads.
     layouts.wake({ session });
@@ -369,7 +365,8 @@ function setup(ctx) {
             const latest = store.value.items.find((entry) => entry.id === item.id);
             if (!latest) { diagnostic("blocked", { attempt, reason: "removed_shortcut" }); return; }
             const inserting = latest.mode === "insert", client = input.session?.server?.client;
-            // Read the official mounted screen for this click, never a later route.
+            // Only ctx.screen carries the plugin-lifetime-bound native transfer;
+            // the raw ComposerPill screen intentionally has no write authority.
             const screen = inserting ? ctx.screen?.current() : input.screen;
             const bound = () => {
               const current = ctx.sessions?.current();
@@ -411,7 +408,7 @@ function setup(ctx) {
   // 2.2.5 does not expose the SettingsLayout/Section/Row shown in newer docs.
    ctx.add(SettingsPage, { id: "quick-instructions", get title() { return t("Schnellanweisungen"); }, icon: "prompt",
     render: () => C(Manager, { view: "manage", inline: true }) });
-   console.info("[plugin] opencode-shortcuts 1.2.0 ready");
+   console.info("[plugin] opencode-shortcuts 1.1.0 ready");
   diagnostic("setup");
   return () => { diagnostic("cleanup"); run.dispose(); goals.dispose(); layouts.dispose(); };
 }
@@ -463,9 +460,6 @@ const english = Object.freeze({
   "Versand nicht bestätigt": "Send not confirmed",
   "Einfügen nicht bestätigt": "Insertion not confirmed",
   "Einfügen nicht möglich": "Could not insert",
-  "Chat noch nicht angelegt": "Chat has not been created yet",
-  "Lege den Chat zuerst über OpenCode an. Es wurde nichts eingefügt oder gesendet.": "Create the chat in OpenCode first. Nothing was inserted or sent.",
-  "In diesem Chat ist kein Texteingabefeld zum Einfügen verfügbar.": "There is no text composer available for insertion in this chat.",
   "Keine automatische Wiederholung. Annahme im ursprünglichen Chat unklar; prüfe dort den Verlauf vor einem neuen Versand.": "No automatic retry. The original chat may have received the message. Check its history before sending again.",
   "Keine Nachricht gesendet. Bitte Chat und Serververbindung prüfen und erneut anklicken.": "No message was sent. Check the chat and server connection before clicking again.",
   "Einfügen im ursprünglichen Chat unbestätigt. Dort vor erneutem Klick prüfen; kein automatischer Neuversuch.": "Insertion in the original chat was not confirmed. Check it before trying again. There is no automatic retry.",
@@ -624,7 +618,7 @@ function createRunner({ now = Date.now, onError = () => {}, onEvent = () => {}, 
     const client = item?.mode === "send" ? server?.client : undefined;
     const nativeSession = client?.session, prompt = nativeSession?.prompt;
     const composer = input.screen?.composer;
-    const insert = composer?.insert;
+    const transfer = composer?.transfer;
     const bound = () => { try { return !disposed && (typeof input.bound !== "function" || input.bound()); } catch { return false; } };
     const attempt = click ?? ++sequence, started = now();
     const mode = item?.mode === "send" ? "send" : item?.mode === "insert" ? "insert" : "invalid";
@@ -639,14 +633,14 @@ function createRunner({ now = Date.now, onError = () => {}, onEvent = () => {}, 
     if (now() - (accepted.get(key) ?? -Infinity) < 800) return block("cooldown");
     const own = { started, state: "active" };
     locked.set(key, own);
-    let timer, deadline, stage = "pending_session", dispatched = false;
+    let timer, deadline, stage = "pending_session", dispatched = false, insertionStarted = false;
     const controller = new AbortController();
     const stop = new Promise(resolve => {
       own.cancel = reason => {
         if (own.state !== "active") return;
         own.state = "cancelled"; own.reason = reason;
         if (dispatched) uncertain.set(key, own);
-        emit("dispatch_cancelled", { reason, uncertain: dispatched });
+        emit(mode === "send" ? "dispatch_cancelled" : "insert_cancelled", { reason, uncertain: dispatched || insertionStarted });
         controller.abort();
         resolve(cancelled);
       };
@@ -657,16 +651,28 @@ function createRunner({ now = Date.now, onError = () => {}, onEvent = () => {}, 
       const value = validate(item);
       if (value.mode === "insert") {
         stage = "composer";
-        if (typeof insert !== "function" || composer.quotable?.() === false) {
-          throw Error("In diesem Chat ist kein Texteingabefeld zum Einfügen verfügbar.");
-        }
-        // The host captures the routed draft at this synchronous call. It may
-        // queue the edit for that same draft, but returns no receipt or signal.
+        if (typeof transfer !== "function") throw Error("Der geladene OpenCode-Host bietet kein sicher gebundenes Einfügen. Kein Text eingefügt.");
         if (!bound()) return block("target_changed");
-        insert.call(composer, value.text);
+        emit("insert_start");
+        deadline = setTimer(() => own.cancel("deadline"), deadlineMs);
+        if (own.state === "cancelled") throw Error("Einfügen vor Übergabe abgebrochen.");
+        insertionStarted = true;
+        const work = Promise.resolve(transfer.call(composer, { text: value.text, submit: false,
+          signal: controller.signal, bound }));
+        const receipt = await Promise.race([work.then(result => {
+          if (own.state === "cancelled") emit(result?.insertion === "applied" ? "insert_late_applied" : "insert_late_refused");
+          return result;
+        }, error => { if (own.state === "cancelled") emit("insert_late_failed"); throw error; }), stop]);
+        if (receipt === cancelled) throw Error("Einfügen abgebrochen; Ergebnis im ursprünglichen Chat unbestätigt.");
+        insertionStarted = false;
+        if (receipt?.insertion !== "applied") {
+          emit("insert_refused");
+          throw Error("OpenCode hat das Einfügen nicht angewendet. Bitte im gewünschten Chat erneut anklicken.");
+        }
         own.state = "settled";
+        // A focus failure must not turn an acknowledged insertion into failure.
         if (bound()) safely(() => composer.focus());
-        emit("insert_handed_off");
+        emit("inserted");
       } else {
         const previous = uncertain.get(key);
         if (previous) {
@@ -730,9 +736,9 @@ function createRunner({ now = Date.now, onError = () => {}, onEvent = () => {}, 
       return true;
     } catch (error) {
       // Never serialize error messages/stacks: transport errors may echo bodies.
-      emit("failed", { stage, uncertain: dispatched });
+      emit("failed", { stage, uncertain: dispatched || insertionStarted });
       if (dispatched && own.state !== "cancelled") uncertain.set(key, own);
-      safely(onError, error, mode === "send", { uncertain: dispatched, reason: own.reason, stage });
+      safely(onError, error, mode === "send", { uncertain: dispatched || insertionStarted, reason: own.reason, stage });
       return false;
     } finally {
       if (timer !== undefined) clearTimer(timer);

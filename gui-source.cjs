@@ -150,13 +150,8 @@ function setup(ctx) {
   createEffect(() => { language(); layouts.refresh(); });
   const run = createRunner({
     onEvent: diagnostic,
-     onBlocked(reason) {
-       if (["cooldown", "confirmation_declined", "disposed"].includes(reason)) return;
-       if (reason === "missing_target") {
-         ctx.toast.show({ title: t("Chat noch nicht angelegt"),
-           description: t("Lege den Chat zuerst über OpenCode an. Es wurde nichts eingefügt oder gesendet.") });
-         return;
-       }
+    onBlocked(reason) {
+      if (["cooldown", "confirmation_declined", "disposed"].includes(reason)) return;
       const inflight = reason === "inflight", resolved = reason === "resolved_during_confirmation";
        ctx.toast.show({ title: t(inflight ? "Versand läuft noch" : resolved ? "Vorheriger Versand inzwischen bestätigt" : "Chatbindung nicht mehr gültig"),
          description: t(inflight ? "Kein weiterer Versand ausgelöst. Nach spätestens 10 Sekunden wird der offene Versuch abgebrochen und sein Status angezeigt."
@@ -170,11 +165,12 @@ function setup(ctx) {
     onError(error, sending, details) {
        const cancelled = t(details.reason === "deadline" ? "Nach 10 Sekunden abgebrochen."
          : details.reason === "navigation" ? "Wegen Chatwechsel abgebrochen." : "Versuch beendet.") + " ";
-       ctx.toast.show({ variant: "error", title: t(sending ? "Versand nicht bestätigt" : "Einfügen nicht möglich"),
+       ctx.toast.show({ variant: "error", title: t(sending ? "Versand nicht bestätigt" : details.uncertain ? "Einfügen nicht bestätigt" : "Einfügen nicht möglich"),
          description: sending ? details.uncertain
            ? cancelled + t("Keine automatische Wiederholung. Annahme im ursprünglichen Chat unklar; prüfe dort den Verlauf vor einem neuen Versand.")
            : t("Keine Nachricht gesendet. Bitte Chat und Serververbindung prüfen und erneut anklicken.")
-           : displayError(t, error.message, "Bitte im gewünschten Chat erneut versuchen.") });
+           : details.uncertain ? cancelled + t("Einfügen im ursprünglichen Chat unbestätigt. Dort vor erneutem Klick prüfen; kein automatischer Neuversuch.")
+             : displayError(t, error.message, "Bitte im gewünschten Chat erneut versuchen.") });
     },
   });
   createEffect(() => {
@@ -184,7 +180,7 @@ function setup(ctx) {
     run.targetChanged(key);
     diagnostic("target_state", { targetEpoch, target: targetToken({ session }), available: !!key, pending: !!session?.pending,
       connected: !!session?.server?.connected, compatible: !!session?.server?.compatible,
-      boundInsert: typeof ctx.screen?.current()?.composer?.insert === "function" });
+      boundInsert: typeof ctx.screen?.current()?.composer?.transfer === "function" });
     // Probe the owned toolbar even if the host never invokes a pill's show.
     // No retries, global observers, or chat DOM reads.
     layouts.wake({ session });
@@ -367,7 +363,8 @@ function setup(ctx) {
             const latest = store.value.items.find((entry) => entry.id === item.id);
             if (!latest) { diagnostic("blocked", { attempt, reason: "removed_shortcut" }); return; }
             const inserting = latest.mode === "insert", client = input.session?.server?.client;
-            // Read the official mounted screen for this click, never a later route.
+            // Only ctx.screen carries the plugin-lifetime-bound native transfer;
+            // the raw ComposerPill screen intentionally has no write authority.
             const screen = inserting ? ctx.screen?.current() : input.screen;
             const bound = () => {
               const current = ctx.sessions?.current();
@@ -409,7 +406,7 @@ function setup(ctx) {
   // 2.2.5 does not expose the SettingsLayout/Section/Row shown in newer docs.
    ctx.add(SettingsPage, { id: "quick-instructions", get title() { return t("Schnellanweisungen"); }, icon: "prompt",
     render: () => C(Manager, { view: "manage", inline: true }) });
-   console.info("[plugin] opencode-shortcuts 1.2.0 ready");
+   console.info("[plugin] opencode-shortcuts 1.1.0 ready");
   diagnostic("setup");
   return () => { diagnostic("cleanup"); run.dispose(); goals.dispose(); layouts.dispose(); };
 }
