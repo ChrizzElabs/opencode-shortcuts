@@ -136,53 +136,42 @@ test("Reactive Sitzungs-/Clientwerte werden vor externen Callbacks als Werte ein
   assert.equal(calls.length, 1); assert.equal(calls[0].sessionID, "session-a");
 });
 
-test("Einfügen wartet auf native Quittung und benutzt niemals route-following insert als Fallback", async () => {
-  const f = fixture(); let resolve, request, focus = 0;
-  f.input.screen = { composer: { insert: () => { throw Error("unsafe fallback"); }, focus: () => focus++,
-    transfer: value => { request = value; return new Promise(yes => { resolve = yes; }); } } };
+test("Einfügen übergibt synchron nur den Text, ohne Timer oder Sendepfad", async () => {
+  const f = fixture(); const draft = ["vor", "nach"]; let focus = 0;
+  f.input.screen = { composer: { insert: text => draft.splice(1, 0, text), focus: () => focus++ } };
   const first = f.run(insertItem, f.input);
-  assert.equal(request.submit, false); assert.equal(request.signal.aborted, false);
-  assert.equal(f.events.some(e => e.event === "inserted"), false); assert.equal(f.calls.length, 0);
-  resolve({ insertion: "applied", admission: "not-requested" });
+  assert.deepEqual(draft, ["vor", insertItem.text, "nach"]);
+  assert.equal(f.calls.length, 0);
+  assert.ok(f.events.some(e => e.event === "insert_handed_off"));
   assert.equal(await first, true); assert.equal(focus, 1); assert.equal(f.timers.size, 0);
 });
 
-test("Kein sicherer Transferport oder native Ablehnung: keine optimistische Einfügequittung", async () => {
-  for (const supported of [false, true]) {
-    const f = fixture(); let fallback = 0;
-    f.input.screen = { composer: { insert: () => fallback++, focus: () => fallback++,
-      ...(supported ? { transfer: async () => ({ insertion: "not-applied", admission: "not-sent" }) } : {}) } };
-    assert.equal(await f.run(insertItem, f.input), false); assert.equal(fallback, 0);
-    assert.equal(f.events.some(e => e.event === "inserted"), false); assert.equal(f.calls.length, 0);
+test("Ohne Texteingabefeld, in Shell oder bei ungespeichertem Ziel keine Übergabe", async () => {
+  for (const kind of ["unavailable", "shell", "pending", "missing"]) {
+    const f = fixture(); let writes = 0;
+    f.input.screen = { composer: kind === "unavailable" ? {} :
+      { insert: () => writes++, quotable: () => kind !== "shell" } };
+    if (kind === "pending") f.input.session.pending = true;
+    if (kind === "missing") f.input.session.id = undefined;
+    assert.equal(await f.run(insertItem, f.input), false); assert.equal(writes, 0);
+    assert.equal(f.events.some(e => e.event === "insert_handed_off"), false); assert.equal(f.calls.length, 0);
   }
 });
 
-test("Einfügen während Draftladen wird bei A→B→A widerrufen und niemals später fokussiert", async () => {
-  const f = fixture(); let apply, signal, writes = 0, focus = 0;
-  f.input.screen = { composer: { focus: () => focus++, transfer: request => {
-    signal = request.signal;
-    return new Promise(resolve => { apply = () => {
-      if (!request.signal.aborted && request.bound()) { writes++; resolve({ insertion: "applied" }); }
-      else resolve({ insertion: "not-applied" });
-    }; });
-  } } };
-  const first = f.run(insertItem, f.input); f.navigate("server-a:session-b"); f.navigate("server-a:session-a");
-  assert.equal(await first, false); assert.equal(signal.aborted, true);
-  apply(); await settle(); assert.equal(writes, 0); assert.equal(focus, 0);
-  assert.ok(f.events.some(e => e.event === "insert_late_refused"));
+test("Veralteter A→B→A-Handler kann nicht in den gerouteten Entwurf schreiben", async () => {
+  const f = fixture(); let writes = 0;
+  f.input.bound = () => false;
+  f.input.screen = { composer: { insert: () => writes++ } };
+  assert.equal(await f.run(insertItem, f.input), false);
+  assert.equal(writes, 0);
 });
 
-test("Einfüge-Deadline/Pluginende enden auch bei ignoriertem Abort; keine späte Fokusübernahme", async () => {
-  for (const dispose of [false, true]) {
-    const f = fixture(); let resolve, signal, focus = 0;
-    f.input.screen = { composer: { focus: () => focus++, transfer: request => {
-      signal = request.signal; return new Promise(yes => { resolve = yes; });
-    } } };
-    const first = f.run(insertItem, f.input); if (dispose) f.run.dispose(); else f.advance(10000);
-    assert.equal(await first, false); assert.equal(signal.aborted, true); assert.equal(f.timers.size, 0);
-    resolve({ insertion: "applied" }); await settle(); assert.equal(focus, 0);
-    assert.ok(f.events.some(e => e.event === "insert_late_applied"));
-  }
+test("Kein Fokuswechsel nach synchronem Routenwechsel innerhalb des Hostaufrufs", async () => {
+  const f = fixture(); let bound = true, focus = 0;
+  f.input.bound = () => bound;
+  f.input.screen = { composer: { insert: () => { bound = false; }, focus: () => focus++ } };
+  assert.equal(await f.run(insertItem, f.input), true);
+  assert.equal(focus, 0);
 });
 
 test("Jeder neue ausdrückliche Versand erhält eigene ID; falsche Bestätigung bleibt unklar", async () => {
@@ -226,7 +215,7 @@ test("Navigation/Dispose lösen auch einen nie beantworteten Warnbestätigungsdi
 
 test("Fehlgeschlagener Fokus ändert bestätigte Einfügung nicht in Fehler", async () => {
   const f = fixture(); f.input.screen = { composer: {
-    transfer: async () => ({ insertion: "applied", admission: "not-requested" }),
+    insert: () => {},
     focus: () => { throw Error("focus unavailable"); },
   } };
   assert.equal(await f.run(insertItem, f.input), true); assert.equal(f.errors.length, 0);

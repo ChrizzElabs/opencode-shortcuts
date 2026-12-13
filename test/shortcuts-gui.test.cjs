@@ -5,6 +5,12 @@ const { DEFAULTS, createRunner } = require("../shortcut-logic.cjs");
 
 const { loadBundle, target, walk, button, field, open } = require("./gui-fixture.cjs");
 
+test("Speicherschema erlaubt Senden und Nur einfügen", () => {
+  const { definition } = loadBundle();
+  const { mode } = definition.stores.shortcuts.schema.items[0];
+  assert.deepEqual(Array.from(mode), ["send", "insert"]);
+});
+
 test("CJS-Ein-Datei-Bundle lädt mit genau den erlaubten Hostmodulen", () => {
   const h = loadBundle();
   h.definition.setup(h.ctx);
@@ -85,14 +91,13 @@ test("GUI zeigt nach Deadline Unklarheit und bietet statt endloser Sperre ausdr�
   finish(); cleanup();
 });
 
-test("GUI Nur-einfügen nutzt ausschließlich lifetime-gebundenen ctx.screen-Port, nicht den rohen Pill-Port", async () => {
+test("GUI Nur-einfügen nutzt ausschließlich die aktuell gebundene ctx.screen-API", async () => {
   const h = loadBundle(), a = target(); let scopedCalls = 0, rawCalls = 0;
   h.store.value.items[0].mode = "insert";
-  const screen = { composer: { transfer: async request => {
-    scopedCalls++; assert.equal(request.submit, false); assert.equal(request.bound(), true);
-    return { insertion: "applied", admission: "not-requested" };
+  const screen = { composer: { insert(text) {
+    scopedCalls++; assert.equal(text, h.store.value.items[0].text);
   }, focus: () => {} } };
-  a.screen.composer.transfer = async () => { rawCalls++; return { insertion: "not-applied" }; };
+  a.screen.composer.insert = () => { rawCalls++; };
   h.ctx.sessions.current = () => a.session; h.ctx.screen.current = () => screen;
   const cleanup = h.definition.setup(h.ctx);
   assert.equal(await h.contributions.find(x => x.item.id === "shortcut-umsetzen").item.show(a).run(), true);
@@ -102,11 +107,11 @@ test("GUI Nur-einfügen nutzt ausschließlich lifetime-gebundenen ctx.screen-Por
 
 test("GUI ohne neuen Hostport fällt sicher aus statt ungebunden einzufügen", async () => {
   const h = loadBundle(), a = target(); h.store.value.items[0].mode = "insert";
-  const screen = { composer: { insert: () => { throw Error("unsafe fallback"); }, focus: () => {} } };
+  const screen = { composer: { focus: () => {} } };
   h.ctx.sessions.current = () => a.session; h.ctx.screen.current = () => screen;
   const cleanup = h.definition.setup(h.ctx);
   assert.equal(await h.contributions.find(x => x.item.id === "shortcut-umsetzen").item.show(a).run(), false);
-  assert.ok(h.toasts.some(t => t.description?.includes("kein sicher gebundenes Einfügen")));
+  assert.ok(h.toasts.some(t => t.description?.includes("kein Texteingabefeld")));
   assert.ok(h.logs.some(l => l.includes('"boundInsert":false')));
   cleanup();
 });

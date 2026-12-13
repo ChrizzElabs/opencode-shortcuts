@@ -5,12 +5,12 @@
     {
       "path": "package.json",
       "bytes": 508,
-      "sha256": "bd49ec0578fc292bc26c7b5d2f2c360511c5fb1f7ed2d0805dfc6f84f850d447"
+      "sha256": "350e6e6bd7c703c2475d625e131d5a01a2f2f3fe0672a8e49110482311d4d706"
     },
     {
       "path": "dist/gui-experimental.cjs",
-      "bytes": 73494,
-      "sha256": "2ffa4603d59a0dd67fd872c8173babfbfaa33fb4a5b1dfea1becb88856157b6a"
+      "bytes": 72867,
+      "sha256": "22b32ca93aae1c70701739b34a978d443427ca7cb932b676d11e819f7fd5e3ac"
     },
     {
       "path": "LICENSE",
